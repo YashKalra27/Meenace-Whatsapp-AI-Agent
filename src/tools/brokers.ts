@@ -21,6 +21,12 @@ export function pickAccount(query: string, accounts: any[], speaker?: string): {
     .map(a => ({ a, hits: want.filter(w => `${a.label} ${a.holder} ${a.broker} ${a.id}`.toLowerCase().includes(w)).length }))
     .filter(x => x.hits === want.length);
   if (scored.length === 1) return { account: scored[0].a };
+  // several match and no person was named ("Groww"): the speaker's own account, if they have exactly one there
+  const namesPerson = want.some(w => accounts.some(a => String(a.holder || '').toLowerCase().split(/\s+/).includes(w)));
+  if (scored.length > 1 && speaker && !namesPerson) {
+    const own = scored.filter(x => words(speaker).every(w => String(x.a.holder || '').toLowerCase().includes(w)));
+    if (own.length === 1) return { account: own[0].a };
+  }
   return { candidates: (scored.length ? scored.map(x => x.a) : accounts).map(a => `${a.label}${a.can_order ? '' : ' (no orders yet)'}`) };
 }
 

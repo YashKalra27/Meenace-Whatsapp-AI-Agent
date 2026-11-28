@@ -222,6 +222,8 @@ const accts = [{ id: 'a', label: 'Groww (Kabir Mehta)', holder: 'Kabir Mehta', b
 assert(pickAccount("Kabir's Groww", accts).account?.id === 'a' && pickAccount('upstox', accts).account?.id === 'c', 'Accounts are picked by person and broker');
 assert(!pickAccount('groww', accts).account, 'An ambiguous account asks which one');
 assert(pickAccount('my Groww', accts, 'Yash K').account?.id === 'b' && pickAccount('my groww account', accts, 'Kabir Mehta').account?.id === 'a', '"My Groww" is the speaker\'s own account');
+assert(pickAccount('Groww', accts, 'Yash K').account?.id === 'b' && !pickAccount('Groww', accts).account, 'With no person named, the speaker\'s own account is used');
+assert(pickAccount('Kabir Groww', accts, 'Yash K').account?.id === 'a', 'Naming a person still picks theirs');
 const angel: any = await executeTool('stock_order_prepare', { account: 'Angel One Yash', symbol: 'RELIANCE', side: 'BUY', quantity: 1 });
 assert(/can't take orders/.test(angel?.error || ''), 'Brokers without order support are refused');
 const sop: any = await executeTool('stock_order_prepare', { account: 'Kabir Groww', symbol: 'RELIANCE', side: 'BUY', quantity: 2 });
