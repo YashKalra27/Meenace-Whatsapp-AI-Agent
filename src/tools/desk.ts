@@ -259,7 +259,7 @@ export const deskTools: AgentTool[] = [
     declaration: {
       name: 'kalvion_ipo_apply_prepare',
       description:
-        'Prepare an IPO bid through IPO Premium for one or more family accounts. It does NOT place it: it returns a summary and a 4-digit code, and the bid is placed only if the owner replies "CONFIRM <code>" within 2 minutes. Use kalvion_ipo_apply_options first if the category, accounts or lots are unclear.',
+        'Prepare an IPO bid through IPO Premium for one or more family accounts. It does NOT place it: it returns a summary and a 4-digit code, and the bid is placed only if the person replies "CONFIRM <code>" within 5 minutes. Use kalvion_ipo_apply_options first if the category, accounts or lots are unclear.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -272,7 +272,7 @@ export const deskTools: AgentTool[] = [
         required: ['ipo', 'accounts', 'lots']
       }
     },
-    run: async args => {
+    run: async (args, ctx) => {
       const v = await kalvionRequest('GET', '/api/ipo/apply');
       if (!v.ok) return fail(v);
       const { row, candidates } = findIpo(args.ipo, v.data.ipos.map((i: any) => ({ ...i, id: i.ipo_id })));
@@ -291,7 +291,7 @@ export const deskTools: AgentTool[] = [
         `for ${accounts.map((a: any) => a.name).join(', ')}` +
         (row.bid_by?.length ? `. Already bid: ${row.bid_by.join(', ')}` : '');
       const body = { ipo_id: row.ipo_id, category_id: cat.id, account_ids: accounts.map((a: any) => a.ext_id), lots, price };
-      const action = preparePending(summary, async () => {
+      const action = preparePending(ctx.phone, summary, async () => {
         const r = await kalvionRequest('POST', '/api/ipo/apply', { body });
         if (!r.ok) return `❌ Not placed. ${r.detail || r.error}`;
         return `✅ Sent to IPO Premium: ${summary}. The browser submits it now; ask me for your bids in a minute to see the result.`;
@@ -301,7 +301,7 @@ export const deskTools: AgentTool[] = [
         code: action.code,
         expires_in_minutes: CONFIRM_TTL_MS / 60000,
         summary,
-        tell_owner: `Show the summary and ask them to reply exactly "CONFIRM ${action.code}" within 2 minutes (or CANCEL). Nothing is placed until then.`
+        tell_them: `Show the summary and ask them to reply "CONFIRM ${action.code}" within 5 minutes (typed or spoken), or CANCEL. Nothing is placed until then. If they ask again, do not prepare a new one; the code stays valid.`
       };
     }
   },
@@ -327,7 +327,7 @@ export const deskTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_portfolio',
-      description: "The owner's combined stock portfolio across every linked broker account: totals, day P&L, each holding and each account.",
+      description: "The family's combined portfolio across every linked broker account: totals, day P&L, each holding (kind says stock, ETF or mutual fund; held_in says which accounts) and each account.",
       parametersJsonSchema: noParams
     },
     run: async () => {
@@ -337,7 +337,7 @@ export const deskTools: AgentTool[] = [
       return {
         as_of: istStamp(p.as_of),
         totals: p.totals,
-        holdings: (p.holdings || []).map((h: any) => ({ symbol: h.symbol, name: h.name, qty: h.quantity, avg: round(h.average_price), ltp: h.ltp, invested: round(h.invested, 0), current: round(h.current, 0), pnl: round(h.pnl, 0), pnl_pct: round(h.pnl_pct), day_pnl: round(h.day_pnl, 0) })),
+        holdings: (p.holdings || []).map((h: any) => ({ symbol: h.symbol, name: h.name, kind: h.kind, held_in: h.accounts, qty: h.quantity, avg: round(h.average_price), ltp: h.ltp, invested: round(h.invested, 0), current: round(h.current, 0), pnl: round(h.pnl, 0), pnl_pct: round(h.pnl_pct), day_pnl: round(h.day_pnl, 0) })),
         accounts: (p.accounts || []).map((a: any) => ({ broker: a.broker_name, label: a.label, holder: a.holder, state: a.state, message: a.message || undefined, holdings: a.holdings, current: round(a.current, 0) }))
       };
     }

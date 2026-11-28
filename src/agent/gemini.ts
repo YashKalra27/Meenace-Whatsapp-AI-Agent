@@ -1,6 +1,7 @@
 import { GoogleGenAI, ApiError, Content, Part } from '@google/genai';
 import dotenv from 'dotenv';
-import { agentTools, executeTool } from '../tools/index.js';
+import { toolsFor, executeTool, ownerContext } from '../tools/index.js';
+import { ToolContext } from '../tools/types.js';
 import { buildSystemPrompt } from './prompt.js';
 
 dotenv.config();
@@ -42,11 +43,12 @@ export function toWhatsApp(text: string): string {
 
 export async function processWithAgent(params: {
   incomingText: string;
-  ownerName: string;
+  user?: ToolContext & { relation?: string };
   conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
   media?: Array<{ mimeType: string; data: string }>;
 }): Promise<{ reply: string; toolsUsed: string[]; reasoningTrace?: string; model?: string }> {
   const toolsUsed: string[] = [];
+  const user = params.user || ownerContext();
 
   if (!gemini) {
     return { reply: NOT_CONFIGURED_REPLY, toolsUsed, reasoningTrace: 'GEMINI_API_KEY is not set' };
@@ -61,8 +63,8 @@ export async function processWithAgent(params: {
   contents.push({ role: 'user', parts: userParts });
 
   const config = {
-    systemInstruction: buildSystemPrompt(params.ownerName),
-    tools: [{ functionDeclarations: agentTools.map(t => t.declaration) }],
+    systemInstruction: buildSystemPrompt(user),
+    tools: [{ functionDeclarations: toolsFor(user).map(t => t.declaration) }],
     maxOutputTokens: 2048
   };
 
@@ -91,7 +93,7 @@ export async function processWithAgent(params: {
       const responseParts = await Promise.all(response.functionCalls.map(async call => {
         const name = call.name || '';
         toolsUsed.push(name);
-        const result = await executeTool(name, call.args || {});
+        const result = await executeTool(name, call.args || {}, user);
         return { functionResponse: { id: call.id, name, response: { result } } };
       }));
       contents.push({ role: 'user', parts: responseParts });
@@ -111,4 +113,28 @@ export async function processWithAgent(params: {
       model: geminiModels[modelIndex]
     };
   }
+}
+
+// A voice note as text, before anything else sees it: so "CONFIRM 1234" can be said aloud (matched outside the
+// model like a typed one), and the chat history keeps what was said. The lightest models first: it's plain transcription.
+export async function transcribeAudio(media: { mimeType: string; data: string }): Promise<string | null> {
+  if (!gemini) return null;
+  const order = [...geminiModels].reverse();
+  for (const model of order) {
+    try {
+      const r = await gemini.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [
+          { inlineData: { mimeType: media.mimeType, data: media.data } },
+          { text: 'Transcribe this voice note exactly as spoken, in its own language and script (Hindi in Devanagari, English or Hinglish in Latin letters). Write every number as digits (e.g. "confirm 7 6 4 9" or "confirm seven six four nine" becomes "confirm 7649"). Output only the transcript.' }
+        ] }],
+        config: { maxOutputTokens: 1024 }
+      });
+      const text = r.text?.trim();
+      if (text) return text;
+    } catch (err: any) {
+      if (!retryable(err)) return null;
+    }
+  }
+  return null;
 }

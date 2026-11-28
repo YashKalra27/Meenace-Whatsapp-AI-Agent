@@ -2,8 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 
-// Meenace's long-term memory of the owner (preferences, likes, dislikes, facts, goals), its alert
-// settings and the notes it could not deliver. One owner, so one file. Survives restarts and /new.
+// Meenace's long-term memory of each person it talks to (preferences, likes, dislikes, facts, goals), their alert
+// settings and the messages it couldn't deliver. Kept per phone number, so nobody's memory leaks into
+// another's. Survives restarts and /new.
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const MEMORY_FILE = path.join(DATA_DIR, 'memory.json');
 const MAX_MEMORIES = 200;
@@ -19,28 +20,45 @@ export interface Memory {
   created: number;
 }
 
-// Which Kalvion IPO events are pushed to WhatsApp. Subscription ticks are noisy, so they start off.
-export const ALERT_KINDS = ['gmp', 'allotment', 'new', 'tab', 'subscription'] as const;
+// What is pushed to WhatsApp. IPO subscription ticks are noisy, so they start off; the strategy updates (hourly
+// Alpha/Beta snapshots plus every adjustment) start on for the owner only.
+export const ALERT_KINDS = ['gmp', 'allotment', 'new', 'tab', 'subscription', 'strategy'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
-export const DEFAULT_ALERTS: Record<AlertKind, boolean> = { gmp: true, allotment: true, new: true, tab: true, subscription: false };
+export const OWNER_ALERTS: Record<AlertKind, boolean> = { gmp: true, allotment: true, new: true, tab: true, subscription: false, strategy: true };
+export const MEMBER_ALERTS: Record<AlertKind, boolean> = { gmp: false, allotment: false, new: false, tab: false, subscription: false, strategy: false };
 
-interface MemoryState {
+interface Profile {
   memories: Memory[];
   alerts: Record<AlertKind, boolean>;
-  lastEventId: number | null;
   missed: Array<{ at: number; text: string }>;
 }
 
+interface MemoryState {
+  profiles: Record<string, Profile>;
+  lastEventId: number | null;
+}
+
 const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim();
+const key = (phone: string) => String(phone || '').replace(/[^0-9]/g, '');
+const ownerKey = () => key(process.env.OWNER_PHONE || '');
 
 export class MemoryStore {
-  private state: MemoryState = { memories: [], alerts: { ...DEFAULT_ALERTS }, lastEventId: null, missed: [] };
+  private state: MemoryState = { profiles: {}, lastEventId: null };
 
   constructor() {
     try {
       if (fs.existsSync(MEMORY_FILE)) {
         const saved = JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf-8'));
-        this.state = { ...this.state, ...saved, alerts: { ...DEFAULT_ALERTS, ...(saved.alerts || {}) } };
+        if (saved.profiles) {
+          this.state = { profiles: saved.profiles, lastEventId: saved.lastEventId ?? null };
+        } else if (ownerKey()) {
+          // the single-user file from before members existed: it was all the owner's
+          this.state = {
+            profiles: { [ownerKey()]: { memories: saved.memories || [], alerts: { ...OWNER_ALERTS, ...(saved.alerts || {}) }, missed: saved.missed || [] } },
+            lastEventId: saved.lastEventId ?? null
+          };
+          this.save();
+        }
       }
     } catch (err) {
       console.error('Failed to load memory:', err);
@@ -58,48 +76,53 @@ export class MemoryStore {
     }
   }
 
+  private profile(phone: string): Profile {
+    const k = key(phone);
+    if (!this.state.profiles[k]) {
+      this.state.profiles[k] = { memories: [], alerts: { ...(k === ownerKey() ? OWNER_ALERTS : MEMBER_ALERTS) }, missed: [] };
+    }
+    const p = this.state.profiles[k];
+    p.alerts = { ...(k === ownerKey() ? OWNER_ALERTS : MEMBER_ALERTS), ...p.alerts };
+    return p;
+  }
+
   // Adds a memory, or refreshes it if the same thing is already remembered
-  public add(kind: MemoryKind, text: string): { memory: Memory; duplicate: boolean } {
+  public add(phone: string, kind: MemoryKind, text: string): { memory: Memory; duplicate: boolean } {
+    const p = this.profile(phone);
     const clean = text.trim().slice(0, 500);
-    const existing = this.state.memories.find(m => normalise(m.text) === normalise(clean));
+    const existing = p.memories.find(m => normalise(m.text) === normalise(clean));
     if (existing) {
       existing.kind = kind;
       this.save();
       return { memory: existing, duplicate: true };
     }
     const memory: Memory = { id: crypto.randomBytes(3).toString('hex'), kind, text: clean, created: Date.now() };
-    this.state.memories.push(memory);
-    this.state.memories = this.state.memories.slice(-MAX_MEMORIES);
+    p.memories.push(memory);
+    p.memories = p.memories.slice(-MAX_MEMORIES);
     this.save();
     return { memory, duplicate: false };
   }
 
   // Forgets by id, or every memory whose text contains the words given
-  public forget(idOrText: string): Memory[] {
+  public forget(phone: string, idOrText: string): Memory[] {
+    const p = this.profile(phone);
     const needle = normalise(idOrText);
-    const gone = this.state.memories.filter(m => m.id === idOrText.trim() || (needle.length >= 3 && normalise(m.text).includes(needle)));
-    this.state.memories = this.state.memories.filter(m => !gone.includes(m));
+    const gone = p.memories.filter(m => m.id === idOrText.trim() || (needle.length >= 3 && normalise(m.text).includes(needle)));
+    p.memories = p.memories.filter(m => !gone.includes(m));
     if (gone.length) this.save();
     return gone;
   }
 
-  public clearAll(): number {
-    const n = this.state.memories.length;
-    this.state.memories = [];
-    this.save();
-    return n;
+  public list(phone: string): Memory[] {
+    return [...this.profile(phone).memories];
   }
 
-  public list(): Memory[] {
-    return [...this.state.memories];
+  public alerts(phone: string): Record<AlertKind, boolean> {
+    return { ...this.profile(phone).alerts };
   }
 
-  public get alerts(): Record<AlertKind, boolean> {
-    return { ...this.state.alerts };
-  }
-
-  public setAlert(kind: AlertKind, on: boolean) {
-    this.state.alerts[kind] = on;
+  public setAlert(phone: string, kind: AlertKind, on: boolean) {
+    this.profile(phone).alerts[kind] = on;
     this.save();
   }
 
@@ -112,17 +135,19 @@ export class MemoryStore {
     this.save();
   }
 
-  // Notes that couldn't be sent (WhatsApp's 24-hour window was closed): delivered with the next reply
-  public addMissed(text: string) {
-    this.state.missed.push({ at: Date.now(), text });
-    this.state.missed = this.state.missed.slice(-MAX_MISSED);
+  // Messages that couldn't be sent (WhatsApp's 24-hour window was closed): delivered with the next reply
+  public addMissed(phone: string, text: string) {
+    const p = this.profile(phone);
+    p.missed.push({ at: Date.now(), text });
+    p.missed = p.missed.slice(-MAX_MISSED);
     this.save();
   }
 
-  public takeMissed(): Array<{ at: number; text: string }> {
-    const out = this.state.missed;
+  public takeMissed(phone: string): Array<{ at: number; text: string }> {
+    const p = this.profile(phone);
+    const out = p.missed;
     if (out.length) {
-      this.state.missed = [];
+      p.missed = [];
       this.save();
     }
     return out;

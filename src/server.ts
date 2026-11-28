@@ -5,7 +5,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 
 import { MetaWebhookPayload, WhatsAppInboundMessage } from './types/index.js';
-import { processWithAgent, geminiModel, geminiModels } from './agent/gemini.js';
+import { processWithAgent, geminiModel, geminiModels, transcribeAudio } from './agent/gemini.js';
 import { whatsappClient } from './whatsapp/client.js';
 import { windowManager } from './whatsapp/windowManager.js';
 import { conversationStore } from './conversation/store.js';
@@ -17,6 +17,8 @@ import { CONFIRM_PATTERN, CANCEL_PATTERN, confirmPending, cancelPending, execute
 import { extractMedia, isSupported, downloadMedia } from './whatsapp/media.js';
 import { startScheduler } from './scheduler.js';
 import { reminderStore, formatIst } from './reminders/store.js';
+import { userByPhone, allUsers, User } from './users/registry.js';
+import { ToolContext } from './tools/types.js';
 
 dotenv.config();
 
@@ -38,9 +40,9 @@ const HELP_TEXT = `*Meenace commands*
 • /memory: what I remember about you
 • /reminders: your upcoming reminders
 • /help: this list
-• CONFIRM <code> / CANCEL: approve or drop a pending IPO bid
+• CONFIRM <code> / CANCEL: approve or drop a pending IPO bid or stock order (typed or spoken)
 
-Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, your bids and allotments, portfolio, Alpha and Beta, banks, Upstox and the market. I can also set reminders and remember what you like.`;
+Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, portfolio and stock orders, Alpha and Beta (with hourly updates and every adjustment), banks, Upstox and the market. I can also set reminders and remember what you like.`;
 
 // Meta sometimes delivers the same message twice; each is answered once
 const seenMessageIds: string[] = [];
@@ -180,24 +182,24 @@ function extractText(msg: WhatsAppInboundMessage): string {
 const MEDIA_LABEL: Record<string, string> = { image: 'a photo', audio: 'a voice note', document: 'a document', video: 'a video', sticker: 'a sticker' };
 
 // Commands answered without the model. Returns the reply, or null when the text isn't a command.
-async function runCommand(senderPhone: string, text: string): Promise<string | null> {
+async function runCommand(user: ToolContext, text: string): Promise<string | null> {
   const confirm = text.match(CONFIRM_PATTERN);
-  if (confirm) return confirmPending(confirm[1]);
-  if (CANCEL_PATTERN.test(text)) return cancelPending() ? '👍 Cancelled. Nothing was placed.' : 'There was nothing waiting to cancel.';
-  const command = text.toLowerCase();
+  if (confirm) return confirmPending(user.phone, confirm[1]);
+  if (CANCEL_PATTERN.test(text)) return cancelPending(user.phone) ? '👍 Cancelled. Nothing was sent.' : 'There was nothing waiting to cancel.';
+  const command = text.toLowerCase().trim();
   if (command === '/new') {
-    conversationStore.clear(senderPhone);
+    conversationStore.clear(user.phone);
     return '🧹 Fresh start. (I still remember what you have told me about yourself; /memory shows it.)';
   }
   if (command === '/help') return HELP_TEXT;
   if (command === '/memory') {
-    const all = memoryStore.list();
+    const all = memoryStore.list(user.phone);
     return all.length
       ? `*What I remember about you*\n${all.map(m => `• ${m.text} _(${m.kind}, id ${m.id})_`).join('\n')}\n\nSay "forget …" to remove anything.`
       : "I don't remember anything about you yet. Tell me what you like, and I'll keep it in mind.";
   }
   if (command === '/reminders') {
-    const all = reminderStore.list();
+    const all = reminderStore.list(user.phone);
     return all.length
       ? `*Your reminders*\n${all.map(r => `• ${formatIst(r.due)}: ${r.text}${r.repeat !== 'none' ? ` _(${r.repeat})_` : ''}`).join('\n')}`
       : 'No reminders set.';
@@ -209,15 +211,16 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
   const startTime = Date.now();
   const senderPhone = msg.from.replace(/[^0-9]/g, '');
 
-  // Owner-only: anyone else gets no reply at all, so the bot reveals nothing
-  if (!OWNER_PHONE || senderPhone !== OWNER_PHONE) {
+  // Only the owner and the members they added: anyone else gets no reply at all, so the bot reveals nothing
+  const known: User | null = userByPhone(senderPhone);
+  if (!known) {
     webhookLogger.log({
       direction: 'inbound',
       type: 'ignored',
       httpStatus: 200,
       durationMs: Date.now() - startTime,
       payload: { from: senderPhone, type: msg.type },
-      response: { reason: OWNER_PHONE ? 'Sender is not the owner' : 'OWNER_PHONE is not set' }
+      response: { reason: OWNER_PHONE ? 'Sender is not a Meenace user' : 'OWNER_PHONE is not set' }
     });
     return;
   }
@@ -227,18 +230,49 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
   windowManager.recordCustomerInbound(senderPhone);
   whatsappClient.markAsRead(msg.id).catch(() => {});
 
-  const text = extractText(msg).trim();
+  const user: ToolContext & { relation?: string } = { phone: known.phone, name: known.name, role: known.role, relation: known.relation };
+  let text = extractText(msg).trim();
   const media = extractMedia(msg);
 
   try {
     // Reminders and alerts that came due while WhatsApp's 24-hour window was closed
-    const missed = memoryStore.takeMissed();
+    const missed = memoryStore.takeMissed(senderPhone);
     if (missed.length) {
       await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${missed.map(m => m.text).join('\n\n')}` });
     }
 
-    const commandReply = media ? null : await runCommand(senderPhone, text);
+    let mediaParts: Array<{ mimeType: string; data: string }> = [];
+    let spoken = false;
+    if (media) {
+      if (!isSupported(media.mimeType)) {
+        await whatsappClient.sendText({ to: senderPhone, body: `I can't read that kind of file (${media.mimeType || media.kind}) yet. Photos, voice notes, PDFs and text files work.` });
+        return;
+      }
+      try {
+        mediaParts = [await downloadMedia(media.id)];
+      } catch (err: any) {
+        await whatsappClient.sendText({ to: senderPhone, body: `I couldn't open what you sent (${err.message}). Please try again.` });
+        return;
+      }
+      // voice notes become text first: commands like CONFIRM work spoken, and the history keeps the words
+      if (media.kind === 'audio') {
+        const transcript = await transcribeAudio(mediaParts[0]);
+        if (transcript) {
+          text = transcript;
+          mediaParts = [];
+          spoken = true;
+        }
+      }
+    }
+
+    const commandReply = mediaParts.length ? null : await runCommand(user, text);
     if (commandReply !== null) {
+      // confirmations stay in the chat, so Meenace knows what was placed; /new, /help and the like don't
+      if (CONFIRM_PATTERN.test(text) || CANCEL_PATTERN.test(text)) {
+        const said = CONFIRM_PATTERN.test(text) ? 'CONFIRM ****' : 'CANCEL';
+        conversationStore.append(senderPhone, 'user', spoken ? `🎤 ${said}` : said);
+        conversationStore.append(senderPhone, 'assistant', commandReply);
+      }
       await whatsappClient.sendText({ to: senderPhone, body: commandReply });
       webhookLogger.log({
         direction: 'inbound',
@@ -251,25 +285,12 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
       return;
     }
 
-    let mediaParts: Array<{ mimeType: string; data: string }> = [];
-    if (media) {
-      if (!isSupported(media.mimeType)) {
-        await whatsappClient.sendText({ to: senderPhone, body: `I can't read that kind of file (${media.mimeType || media.kind}) yet. Photos, voice notes, PDFs and text files work.` });
-        return;
-      }
-      try {
-        mediaParts = [await downloadMedia(media.id)];
-      } catch (err: any) {
-        await whatsappClient.sendText({ to: senderPhone, body: `I couldn't open what you sent (${err.message}). Please try again.` });
-        return;
-      }
-    }
     if (!text && !mediaParts.length) {
       await whatsappClient.sendText({ to: senderPhone, body: `I can't read that kind of message (${msg.type}) yet.` });
       return;
     }
 
-    const historyText = media ? `[Sent ${MEDIA_LABEL[media.kind] || 'a file'}${media.filename ? ` "${media.filename}"` : ''}]${text ? ` ${text}` : ''}` : text;
+    const historyText = spoken ? `🎤 ${text}` : media ? `[Sent ${MEDIA_LABEL[media.kind] || 'a file'}${media.filename ? ` "${media.filename}"` : ''}]${text ? ` ${text}` : ''}` : text;
     const history = conversationStore.recent(senderPhone, HISTORY_MESSAGES).map(m => ({
       role: m.role,
       content: m.text
@@ -277,8 +298,8 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
     conversationStore.append(senderPhone, 'user', historyText);
 
     const { reply, toolsUsed, reasoningTrace, model } = await processWithAgent({
-      incomingText: text || (media?.kind === 'audio' ? '(voice note)' : ''),
-      ownerName: OWNER_NAME,
+      incomingText: spoken ? `(voice note) ${text}` : text || (media?.kind === 'audio' ? '(voice note)' : ''),
+      user,
       conversationHistory: history,
       media: mediaParts
     });
@@ -291,7 +312,7 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
       type: 'message',
       httpStatus: 200,
       durationMs: Date.now() - startTime,
-      payload: { from: senderPhone, text: historyText },
+      payload: { from: senderPhone, user: user.name, text: historyText },
       response: { reply, sendResult, model },
       agentReasoning: reasoningTrace,
       toolsUsed
@@ -325,6 +346,7 @@ app.get('/api/status', (_req: Request, res: Response) => {
     status: 'online',
     whatsapp: whatsappClient.getStatus(),
     ownerConfigured: Boolean(OWNER_PHONE),
+    users: allUsers().map(u => ({ name: u.name, role: u.role, window: windowManager.getWindowStatus(u.phone).isOpen })),
     ownerWindow: OWNER_PHONE ? windowManager.getWindowStatus(OWNER_PHONE) : null,
     geminiModel,
     geminiModels,
@@ -349,14 +371,18 @@ app.get('/api/conversations', (_req: Request, res: Response) => {
 });
 
 app.get('/api/memory', (_req: Request, res: Response) => {
-  res.json({ memories: memoryStore.list(), alerts: memoryStore.alerts, reminders: reminderStore.list(), actions: executedActions() });
+  res.json({
+    users: allUsers().map(u => ({ name: u.name, role: u.role, memories: memoryStore.list(u.phone), alerts: memoryStore.alerts(u.phone), reminders: reminderStore.list(u.phone), recent_reminders: reminderStore.recentlySent(u.phone) })),
+    actions: executedActions()
+  });
 });
 
 // Runs the agent on a text and returns the reply without sending anything to WhatsApp
 app.post('/api/agent', async (req: Request, res: Response) => {
   const text = String(req.body?.text || '').trim();
   if (!text) return res.status(400).json({ error: 'text required' });
-  const result = await processWithAgent({ incomingText: text, ownerName: OWNER_NAME });
+  const u = req.body?.phone ? userByPhone(String(req.body.phone)) : null;
+  const result = await processWithAgent({ incomingText: text, user: u ? { phone: u.phone, name: u.name, role: u.role, relation: u.relation } : undefined });
   res.json(result);
 });
 

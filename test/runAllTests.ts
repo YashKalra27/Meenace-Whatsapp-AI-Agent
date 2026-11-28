@@ -25,7 +25,11 @@ const { preparePending, confirmPending } = await import('../src/actions/pending.
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
 const { findIpo, freshness } = await import('../src/tools/desk.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
-const { memoryBlock } = await import('../src/agent/prompt.js');
+const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
+const { addMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
+const { runStrategyWatch, formatEvent, resetStrategyWatch } = await import('../src/strategyWatch.js');
+const { pickAccount } = await import('../src/tools/brokers.js');
+const { toolsFor } = await import('../src/tools/index.js');
 
 let passed = 0;
 let failed = 0;
@@ -87,6 +91,12 @@ assert(/not connected/.test(notConnected?.error || ''), 'Clear error when Kalvio
 const seen: Array<{ url: string; auth?: string; method?: string; body?: string }> = [];
 const nowS = Date.now() / 1000;
 let events = [{ id: 7, at: nowS, kind: 'gmp', title: 'Old move', body: '' }];
+const ev = (t: string, kind: string, title: string, orders: any[] = []) => ({ t, kind, title, text: `${title} text`, orders, pnl: 100 });
+let paper: any = { market_open: true, strategies: [
+  { strategy: 'Alpha', current: null },
+  { strategy: 'Beta', current: { status: 'open', expiry: '2026-12-01', pnl: 640, target: 1300, credit: 8226, open_legs: [{ k: 25800, typ: 'CE', side: -1, entry: 185.45, mark: 160.2 }], watch: { kind2: 'trigger', lim: 0.3, up: 26050, dn: 25150 },
+    events: [ev('2026-11-30T11:30', 'select', 'Finding the ATM strike'), ev('2026-11-30T11:30', 'entry', 'Condor punched in', [{ side: 'SELL', typ: 'CE', k: 25800, px: 185.45 }])] } }
+] };
 const IPOS = [
   { id: 11, name: 'Airpro Technology India Ltd', status: 'open', price_low: 99, price_high: 99, lot_size: 1200, gmp: 3, gmp_at: '2026-11-28', gmp_source: 'list', subscription: 0.8 },
   { id: 12, name: 'Mahanadi Coalfields', status: 'listed', price_low: 129, price_high: 136, lot_size: 110, listing: '2026-11-27', last_gmp: 0.7, listing_price: 133.15, listing_gain_pct: -2.1, quote: { symbol: 'MAHACOAL', ltp: 132.5 } }
@@ -109,8 +119,19 @@ const fakeKalvion = http.createServer((req, res) => {
     if (u.startsWith('/api/ipo/events')) return json(200, events);
     if (u.startsWith('/api/ipo/apply') && req.method === 'GET')
       return json(200, { ipos: [{ ipo_id: 11, name: 'Airpro Technology India Ltd', bid_by: [], categories: [{ id: 301, label: 'Retail', price_min: 99, price_max: 99, lots: [1, 2], qty_per_lot: 1200 }] }],
-        accounts: [{ ext_id: 1, name: 'Yash Kalra' }, { ext_id: 2, name: 'Asha Kalra' }] });
+        accounts: [{ ext_id: 1, name: 'Yash K' }, { ext_id: 2, name: 'Asha Kalra' }] });
     if (u.startsWith('/api/ipo/apply') && req.method === 'POST') return json(200, { jobs: [1] });
+    if (u.startsWith('/api/portfolio/paper')) return json(200, paper);
+    if (u.startsWith('/api/brokers/orders/accounts')) return json(200, { enabled: true, accounts: [
+      { id: 'upstox-primary', label: 'Upstox (Dev Arora)', holder: 'Dev Arora', broker: 'upstox', can_order: true },
+      { id: 'groww-k1', label: 'Groww (Kabir Mehta)', holder: 'Kabir Mehta', broker: 'groww', can_order: true },
+      { id: 'groww-y1', label: 'Groww (Yash K)', holder: 'Yash K', broker: 'groww', can_order: true },
+      { id: 'angelone-y1', label: 'Angel One (Yash K)', holder: 'Yash K', broker: 'angelone', can_order: false }] });
+    if (u.startsWith('/api/brokers/orders/preview')) {
+      const b = JSON.parse(body);
+      return json(200, { ...b, account: 'Groww (Kabir Mehta)', symbol: 'RELIANCE', order_type: 'LIMIT', asked_type: 'MARKET', price: 1507.5, ltp: 1500, value: 1507.5 * b.quantity, notes: [], orders_enabled: true });
+    }
+    if (u === '/api/brokers/orders' && req.method === 'POST') return json(200, { placed: true, order_ids: ['GMK77'], status: 'OPEN' });
     json(200, [{ name: 'NIFTY 50', ltp: 25000 }]);
   });
 });
@@ -146,7 +167,7 @@ assert(synced?.asked === true && seen.some(x => x.url === '/api/ipo/sync' && x.m
 console.log('\n📋 Suite 5c: IPO Bids Need CONFIRM');
 const prep: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
 assert(prep?.needs_confirmation === true && /^\d{4}$/.test(prep.code), 'Preparing a bid returns a 4-digit code');
-assert(/₹1,18,800/.test(prep.summary) && /Yash Kalra, Asha Kalra/.test(prep.summary), 'The summary shows amount and accounts', prep?.summary);
+assert(/₹1,18,800/.test(prep.summary) && /Yash K, Asha Kalra/.test(prep.summary), 'The summary shows amount and accounts', prep?.summary);
 assert(!seen.some(x => x.url === '/api/ipo/apply' && x.method === 'POST'), 'Nothing is placed before CONFIRM');
 windowManager.recordCustomerInbound(OWNER);
 webhookLogger.clearLogs();
@@ -158,8 +179,8 @@ const posted = seen.filter(x => x.url === '/api/ipo/apply' && x.method === 'POST
 assert(posted.length === 1 && JSON.parse(posted[0].body || '{}').account_ids?.join() === '2' && JSON.parse(posted[0].body || '{}').lots === 2, 'CONFIRM <code> places exactly the prepared bid');
 await handleInboundMessage({ from: OWNER, id: 'wamid.c3', timestamp: '1', type: 'text', text: { body: `CONFIRM ${prep2.code}` } } as any);
 assert(seen.filter(x => x.url === '/api/ipo/apply' && x.method === 'POST').length === 1, 'A code works once');
-const late = preparePending('test', async () => 'ran', Date.now() - 3 * 60 * 1000);
-assert(/expired/.test(await confirmPending(late.code)), 'An expired code does nothing');
+const late = preparePending(OWNER, 'test', async () => 'ran', Date.now() - 6 * 60 * 1000);
+assert(/expired/.test(await confirmPending(OWNER, late.code)), 'An expired code does nothing');
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 5d: IPO Alerts');
@@ -172,27 +193,95 @@ const alert = webhookLogger.getLogs(10).find(l => l.direction === 'outbound')?.p
 assert(/Airpro GMP 3 → 5/.test(alert) && !/Sub tick/.test(alert), 'New GMP moves are sent; subscription ticks are off by default', alert);
 assert(memoryStore.lastEventId === 9, 'Sent events are not sent again');
 assert(/and 2 more/.test(formatEvents(Array.from({ length: 10 }, (_, i) => ({ kind: 'gmp', title: `t${i}` })))), 'Long alert batches are cut short');
+// -------------------------------------------------------------------------
+console.log('\n📋 Suite 5e: Alpha/Beta Watch');
+resetStrategyWatch();
+windowManager.recordCustomerInbound(OWNER);
+const at = (iso: string) => new Date(iso);
+let watched = await runStrategyWatch(at('2026-11-30T06:05:00Z'));                      // 11:35 IST Monday
+assert(watched.some(m => /Beta · Condor punched in/.test(m)) && watched.some(m => /SELL 25800 CE @ 185.45/.test(m)), 'A fresh entry is announced with its trades', JSON.stringify(watched));
+assert(!watched.some(m => /Finding the ATM/.test(m)), 'Workings (strike selection) are not announced');
+assert(watched.some(m => /Beta · 11:30 update/.test(m) && /\+₹640/.test(m) && /₹660 to go/.test(m)), 'The hourly snapshot shows P&L, target left and legs');
+assert(!watched.some(m => /Alpha/.test(m)), 'A strategy that is not running sends nothing');
+watched = await runStrategyWatch(at('2026-11-30T06:15:00Z'));
+assert(watched.length === 0, 'Nothing is repeated within the hour');
+paper.strategies[1].current.events.push(ev('2026-11-30T12:05', 'roll', 'Roll 1: put side', [{ side: 'BUY', typ: 'PE', k: 25400, px: 90 }, { side: 'SELL', typ: 'PE', k: 25300, px: 70 }]));
+watched = await runStrategyWatch(at('2026-11-30T06:37:00Z'));
+assert(watched.length === 1 && /Roll 1: put side\* at 12:05/.test(watched[0]) && /SELL 25300 PE @ 70.00/.test(watched[0]), 'An adjustment is announced at once with its trades', JSON.stringify(watched));
+paper.strategies[1].current.status = 'closed';
+paper.strategies[1].current.events.push(ev('2026-11-30T12:40', 'exit', 'Target reached'));
+watched = await runStrategyWatch(at('2026-11-30T07:02:00Z'));                         // 12:32 IST: slot 12:30
+assert(watched.some(m => /Target reached/.test(m)) && !watched.some(m => /12:30 update/.test(m)), 'After the target, the exit is announced and the hourly updates stop');
+watched = await runStrategyWatch(at('2026-11-28T06:05:00Z'));                         // Saturday
+assert(watched.length === 0, 'No updates at the weekend');
+assert(/🔧 \*Beta · Roll 2\*/.test(formatEvent('Beta', ev('2026-11-30T13:00', 'roll', 'Roll 2'))), 'Events have an icon and the strategy name');
+
+// -------------------------------------------------------------------------
+console.log('\n📋 Suite 5f: Stock Orders Need CONFIRM');
+const accts = [{ id: 'a', label: 'Groww (Kabir Mehta)', holder: 'Kabir Mehta', broker: 'groww' }, { id: 'b', label: 'Groww (Yash K)', holder: 'Yash K', broker: 'groww' }, { id: 'c', label: 'Upstox (Dev Arora)', holder: 'Dev Arora', broker: 'upstox' }];
+assert(pickAccount("Kabir's Groww", accts).account?.id === 'a' && pickAccount('upstox', accts).account?.id === 'c', 'Accounts are picked by person and broker');
+assert(!pickAccount('groww', accts).account, 'An ambiguous account asks which one');
+assert(pickAccount('my Groww', accts, 'Yash K').account?.id === 'b' && pickAccount('my groww account', accts, 'Kabir Mehta').account?.id === 'a', '"My Groww" is the speaker\'s own account');
+const angel: any = await executeTool('stock_order_prepare', { account: 'Angel One Yash', symbol: 'RELIANCE', side: 'BUY', quantity: 1 });
+assert(/can't take orders/.test(angel?.error || ''), 'Brokers without order support are refused');
+const sop: any = await executeTool('stock_order_prepare', { account: 'Kabir Groww', symbol: 'RELIANCE', side: 'BUY', quantity: 2 });
+assert(sop?.needs_confirmation && /BUY 2 RELIANCE/.test(sop.summary) && /₹3,015/.test(sop.summary), 'An order is summarised with its value', sop?.summary);
+assert(!seen.some(x => x.url === '/api/brokers/orders' && x.method === 'POST'), 'Nothing is sent before CONFIRM');
+await handleInboundMessage({ from: OWNER, id: 'wamid.o1', timestamp: '1', type: 'text', text: { body: `Confirm: ${sop.code}.` } } as any);
+const sentOrder = seen.filter(x => x.url === '/api/brokers/orders' && x.method === 'POST');
+assert(sentOrder.length === 1 && JSON.parse(sentOrder[0].body || '{}').account_id === 'groww-k1' && JSON.parse(sentOrder[0].body || '{}').quantity === 2, 'CONFIRM sends exactly the prepared order');
+assert(conversationStore.recent(OWNER, 3).some(m => /Order sent/.test(m.text)), 'The confirmation result is kept in the chat history');
 fakeKalvion.close();
 delete process.env.KALVION_URL;
 delete process.env.KALVION_API_TOKEN;
+
+// -------------------------------------------------------------------------
+console.log('\n📋 Suite 11: A Second Person (Member)');
+const BRO = '919800000002';
+assert(normalisePhone('+91 98000 00002') === BRO && normalisePhone('9800000002') === BRO, 'Indian numbers normalise with or without +91');
+await handleInboundMessage({ from: BRO, id: 'wamid.b0', timestamp: '1', type: 'text', text: { body: 'hi' } } as any);
+assert(webhookLogger.getLogs(5).some(l => l.type === 'ignored'), 'An unknown number is ignored until added');
+const addPrep: any = await executeTool('user_add_prepare', { name: 'Kabir Mehta', phone: '9800000002', relation: 'younger brother' });
+assert(addPrep?.needs_confirmation && !userByPhone(BRO), 'Adding a person needs CONFIRM');
+await handleInboundMessage({ from: OWNER, id: 'wamid.u1', timestamp: '1', type: 'text', text: { body: `CONFIRM ${addPrep.code}` } } as any);
+assert(userByPhone(BRO)?.role === 'member' && allUsers().length === 2, 'After CONFIRM the member is added');
+const broCtx = { phone: BRO, name: 'Kabir Mehta', role: 'member' as const };
+await executeTool('memory_save', { kind: 'like', text: 'Loves cricket' }, broCtx);
+assert(memoryStore.list(BRO).length === 1 && !memoryStore.list(OWNER).some(m => /cricket/.test(m.text)), 'Memories are kept per person');
+assert(!/cricket/.test(buildSystemPrompt({ ...broCtx, phone: OWNER, name: 'Yash', role: 'owner' })) && /cricket/i.test(buildSystemPrompt(broCtx)), "One person's memory never reaches the other's prompt");
+await executeTool('reminder_set', { text: 'Bro reminder', in_minutes: 30 }, broCtx);
+assert(reminderStore.list(BRO).length === 1 && !reminderStore.list(OWNER).some(r => r.text === 'Bro reminder'), 'Reminders are kept per person');
+assert(!toolsFor(broCtx).some(t => t.declaration.name === 'message_user' || t.declaration.name === 'user_add_prepare'), 'Members do not get the owner-only tools');
+assert(/Only the owner/.test(((await executeTool('message_user', { to: 'Yash', message: 'x' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
+assert(toolsFor(broCtx).some(t => t.declaration.name === 'kalvion_ipo_overview') && toolsFor(broCtx).some(t => t.declaration.name === 'stock_order_prepare'), 'Members get the full Kalvion tools');
+const relayHeld: any = await executeTool('message_user', { to: 'Kabir', message: 'Dinner at 9' });
+assert(/held/.test(relayHeld?.result || ''), 'A relayed message waits when their WhatsApp window is closed');
+webhookLogger.clearLogs();
+await handleInboundMessage({ from: BRO, id: 'wamid.b1', timestamp: '1', type: 'text', text: { body: '/memory' } } as any);
+const broOut = webhookLogger.getLogs(10).filter(l => l.direction === 'outbound').map(l => l.payload?.text?.body).join('\n');
+assert(/Message from Yash[\s\S]*Dinner at 9/.test(broOut) && /Loves cricket/.test(broOut), 'The held message arrives with their next reply, and /memory shows only theirs', broOut);
+const relayNow: any = await executeTool('message_user', { to: 'Kabir', message: 'Call me' });
+assert(/delivered now/.test(relayNow?.result || ''), 'Within their window a relayed message goes at once');
+const otherCode = preparePending(OWNER, 'owner thing', async () => 'ran');
+assert(/nothing waiting|doesn't match/.test(await confirmPending(BRO, otherCode.code)), "One person's code can't confirm another's action");
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 8: Long-Term Memory');
 const saved: any = await executeTool('memory_save', { kind: 'like', text: 'Likes filter coffee' });
 assert(saved?.saved === true, 'A like is remembered');
 const again: any = await executeTool('memory_save', { kind: 'like', text: 'likes filter coffee!' });
-assert(again?.already_known === true && memoryStore.list().length === 1, 'The same thing is not stored twice');
+assert(again?.already_known === true && memoryStore.list(OWNER).length === 1, 'The same thing is not stored twice');
 const secret: any = await executeTool('memory_save', { kind: 'fact', text: 'His PAN is ABCDE1234F' });
-assert(/secret/.test(secret?.error || '') && memoryStore.list().length === 1, 'Secrets are never stored');
+assert(/secret/.test(secret?.error || '') && memoryStore.list(OWNER).length === 1, 'Secrets are never stored');
 await executeTool('memory_save', { kind: 'dislike', text: 'Dislikes long replies' });
-assert(/Likes filter coffee/.test(memoryBlock()) && /Dislikes:/.test(memoryBlock()), 'Memories reach the system prompt, grouped');
+assert(/Likes filter coffee/.test(memoryBlock(OWNER)) && /Dislikes:/.test(memoryBlock(OWNER)), 'Memories reach the system prompt, grouped');
 const forgotten: any = await executeTool('memory_forget', { what: 'coffee' });
-assert(forgotten?.forgotten?.length === 1 && memoryStore.list().length === 1, 'Forgetting by words works');
+assert(forgotten?.forgotten?.length === 1 && memoryStore.list(OWNER).length === 1, 'Forgetting by words works');
 webhookLogger.clearLogs();
 await handleInboundMessage({ from: OWNER, id: 'wamid.m1', timestamp: '1', type: 'text', text: { body: '/memory' } } as any);
 assert(/Dislikes long replies/.test(webhookLogger.getLogs(10).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), '/memory lists what is remembered');
 await executeTool('alerts_settings', { kind: 'subscription', on: true });
-assert(memoryStore.alerts.subscription === true, 'Alert settings can be changed');
+assert(memoryStore.alerts(OWNER).subscription === true, 'Alert settings can be changed');
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 9: Reminders');
@@ -200,15 +289,18 @@ assert(new Date(parseIst('2026-11-30 15:00')!).toISOString() === '2026-11-30T09:
 const fri = parseIst('2026-11-27 09:10')!;
 assert(new Date(nextOccurrence(fri, 'weekdays')!).toISOString() === '2026-11-30T03:40:00.000Z', 'Weekday reminders skip the weekend');
 const r1: any = await executeTool('reminder_set', { text: 'Check Airpro allotment', when_ist: '2030-01-01 10:00' });
-assert(r1?.set === true && reminderStore.list().length === 1, 'A reminder is set');
+assert(r1?.set === true && reminderStore.list(OWNER).length === 1, 'A reminder is set');
 const past: any = await executeTool('reminder_set', { text: 'x', when_ist: '2020-01-01 10:00' });
 assert(/passed/.test(past?.error || ''), 'A time in the past is refused');
-reminderStore.add('Drink water', Date.now() - 1000, 'daily');
+reminderStore.add(OWNER, 'Drink water', Date.now() - 1000, 'daily');
 windowManager.recordCustomerInbound(OWNER);
 webhookLogger.clearLogs();
 await runReminders();
 assert(/Drink water/.test(webhookLogger.getLogs(10).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), 'Due reminders are sent');
-assert(reminderStore.list().find(r => r.text === 'Drink water')!.due > Date.now(), 'A daily reminder moves to tomorrow');
+assert(reminderStore.list(OWNER).find(r => r.text === 'Drink water')!.due > Date.now(), 'A daily reminder moves to tomorrow');
+assert(reminderStore.recentlySent(OWNER)[0]?.result === 'sent', 'What happened to a due reminder is recorded');
+const soon: any = await executeTool('reminder_set', { text: 'Tea', in_minutes: 5 });
+assert(/^today at|^tomorrow at/.test(soon?.when || '') && /in 5 min/.test(soon.when), 'Relative reminders say back today/tomorrow and how long', soon?.when);
 const cancelled: any = await executeTool('reminder_cancel', { what: 'airpro' });
 assert(cancelled?.cancelled?.length === 1, 'Reminders can be cancelled by words');
 
@@ -227,7 +319,7 @@ assert(page.title === 'T' && page.text === 'Hello\nWorld', 'Pages are reduced to
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 6: Agent Without a Gemini Key');
-const noKey = await processWithAgent({ incomingText: 'hi', ownerName: 'Yash' });
+const noKey = await processWithAgent({ incomingText: 'hi' });
 assert(noKey.reply === NOT_CONFIGURED_REPLY, 'Says Gemini is not configured instead of guessing');
 assert(toWhatsApp('## Beta\n**P&L:** ₹2,128\n* one\n- two') === '*Beta*\n*P&L:* ₹2,128\n• one\n• two', 'Markdown becomes WhatsApp formatting', JSON.stringify(toWhatsApp('## Beta\n**P&L:** ₹2,128\n* one\n- two')));
 
@@ -241,6 +333,7 @@ let logs = webhookLogger.getLogs(10);
 assert(logs.length === 1 && logs[0].type === 'ignored', 'A stranger is ignored');
 assert(!logs.some(l => l.direction === 'outbound'), 'Nothing is sent to a stranger');
 
+conversationStore.clear(OWNER);
 webhookLogger.clearLogs();
 await handleInboundMessage(inbound(OWNER, 'hello'));
 logs = webhookLogger.getLogs(10);
@@ -250,7 +343,7 @@ assert(conversationStore.recent(OWNER, 10).length === 2, 'The exchange is saved 
 
 await handleInboundMessage(inbound(OWNER, '/new'));
 assert(conversationStore.recent(OWNER, 10).length === 0, '/new clears the history');
-memoryStore.addMissed('⏰ Missed one');
+memoryStore.addMissed(OWNER, '⏰ Missed one');
 webhookLogger.clearLogs();
 await handleInboundMessage(inbound(OWNER, 'hi again'));
 assert(/While you were away[\s\S]*Missed one/.test(webhookLogger.getLogs(10).filter(l => l.direction === 'outbound').map(l => l.payload?.text?.body).join('\n')), 'Held messages are delivered with the next reply');

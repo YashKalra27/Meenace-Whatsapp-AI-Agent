@@ -1,36 +1,24 @@
 import { reminderStore, formatIst } from './reminders/store.js';
 import { memoryStore, AlertKind } from './memory/store.js';
 import { kalvionRequest } from './tools/kalvion.js';
-import { whatsappClient } from './whatsapp/client.js';
-import { windowManager } from './whatsapp/windowManager.js';
+import { allUsers } from './users/registry.js';
+import { deliver } from './delivery.js';
+import { runStrategyWatch } from './strategyWatch.js';
 
-// Proactive messages: due reminders, and new events from Kalvion's IPO desk the owner wants to hear about.
-// WhatsApp allows free-form messages only within 24 h of the owner's last message; anything that can't be sent
-// is kept and delivered with the next reply (see server.ts).
+// Proactive messages: due reminders (to whoever set them), new IPO desk events (to each person who wants that
+// kind), and the Alpha/Beta watch (strategyWatch.ts). See delivery.ts for WhatsApp's 24-hour rule.
 const REMINDER_EVERY_MS = 30 * 1000;
 const EVENTS_EVERY_MS = 3 * 60 * 1000;
+const STRATEGY_EVERY_MS = 2 * 60 * 1000;
 const MAX_EVENTS_PER_MESSAGE = 8;
 const ICON: Record<string, string> = { gmp: '📈', allotment: '🎯', new: '🆕', tab: '⚠️', subscription: '📊' };
 
-const owner = () => (process.env.OWNER_PHONE || '').replace(/[^0-9]/g, '');
-
-export async function deliver(text: string): Promise<'sent' | 'held'> {
-  const to = owner();
-  if (to && windowManager.isFreeformAllowed(to)) {
-    try {
-      await whatsappClient.sendText({ to, body: text });
-      return 'sent';
-    } catch (err: any) {
-      console.warn('[SCHEDULER] send failed, holding the message:', err.message);
-    }
-  }
-  memoryStore.addMissed(text);
-  return 'held';
-}
+export { deliver };
 
 export async function runReminders(now = Date.now()) {
   for (const r of reminderStore.takeDue(now)) {
-    await deliver(`⏰ *Reminder*: ${r.text}${r.repeat !== 'none' ? `\n_(repeats ${r.repeat})_` : ''}`);
+    const result = await deliver(r.phone, `⏰ *Reminder*: ${r.text}${r.repeat !== 'none' ? `\n_(repeats ${r.repeat})_` : ''}`);
+    reminderStore.recordSent(r, r.due, result === 'sent' ? 'sent' : 'held');
   }
 }
 
@@ -50,21 +38,24 @@ export async function runIpoEvents() {
     memoryStore.lastEventId = maxId;
     return;
   }
-  const alerts = memoryStore.alerts;
-  const fresh = r.data
-    .filter((e: any) => e.id > last && alerts[e.kind as AlertKind])
-    .sort((a: any, b: any) => a.id - b.id);
+  const fresh = r.data.filter((e: any) => e.id > last).sort((a: any, b: any) => a.id - b.id);
   memoryStore.lastEventId = maxId;
-  if (fresh.length) await deliver(formatEvents(fresh));
+  for (const u of allUsers()) {
+    const alerts = memoryStore.alerts(u.phone);
+    const mine = fresh.filter((e: any) => alerts[e.kind as AlertKind]);
+    if (mine.length) await deliver(u.phone, formatEvents(mine));
+  }
 }
 
 let started = false;
 export function startScheduler() {
   if (started) return;
   started = true;
-  const guard = (fn: () => Promise<void>, name: string) => () => fn().catch(err => console.warn(`[SCHEDULER] ${name}:`, err.message));
+  const guard = (fn: () => Promise<unknown>, name: string) => () => fn().catch(err => console.warn(`[SCHEDULER] ${name}:`, err.message));
   setInterval(guard(() => runReminders(), 'reminders'), REMINDER_EVERY_MS);
   setInterval(guard(runIpoEvents, 'ipo events'), EVENTS_EVERY_MS);
+  setInterval(guard(() => runStrategyWatch(), 'strategy watch'), STRATEGY_EVERY_MS);
   setTimeout(guard(runIpoEvents, 'ipo events'), 10000);
-  console.log(`⏰ Scheduler: reminders every ${REMINDER_EVERY_MS / 1000}s, IPO alerts every ${EVENTS_EVERY_MS / 60000} min (next reminder ${reminderStore.list()[0] ? formatIst(reminderStore.list()[0].due) : 'none'})`);
+  const next = reminderStore.nextDue();
+  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min, Alpha/Beta watch every 2 min (next reminder ${next ? formatIst(next.due) : 'none'})`);
 }
