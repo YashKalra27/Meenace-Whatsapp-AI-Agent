@@ -40,6 +40,42 @@ export async function kalvionGet(apiPath: string, query: Record<string, string |
   }
 }
 
+// Full JSON for tools that summarise Kalvion's replies themselves (no truncation), and for POSTs.
+export async function kalvionRequest(
+  method: 'GET' | 'POST',
+  apiPath: string,
+  options: { query?: Record<string, string | number | undefined>; body?: unknown; timeoutMs?: number } = {}
+): Promise<{ ok: true; data: any } | { ok: false; error: string; detail?: string }> {
+  const baseUrl = (process.env.KALVION_URL || '').replace(/\/+$/, '');
+  const token = process.env.KALVION_API_TOKEN || '';
+  if (!baseUrl || !token) {
+    return { ok: false, error: 'Kalvion is not connected to Meenace yet (KALVION_URL and KALVION_API_TOKEN are not set).' };
+  }
+  const url = new URL(baseUrl + apiPath);
+  for (const [key, value] of Object.entries(options.query || {})) {
+    if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
+  }
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let detail = text.slice(0, 500);
+      try {
+        detail = JSON.parse(text).detail ?? detail;
+      } catch {}
+      return { ok: false, error: `Kalvion answered HTTP ${res.status}`, detail: typeof detail === 'string' ? detail : JSON.stringify(detail) };
+    }
+    return { ok: true, data: text ? JSON.parse(text) : null };
+  } catch (err: any) {
+    return { ok: false, error: `Could not reach Kalvion: ${err.message}` };
+  }
+}
+
 const noParams = { type: 'object', properties: {} };
 
 // Read-only by design. Anything that changes state (bots, orders, config) needs an
@@ -163,28 +199,4 @@ export const kalvionTools: AgentTool[] = [
     },
     run: args => kalvionGet('/api/jobs', { limit: args.limit ?? 10 })
   },
-  {
-    declaration: {
-      name: 'kalvion_ipo_list',
-      description: 'Current and upcoming IPOs from the IPO desk: dates, price band, GMP and subscription.',
-      parametersJsonSchema: noParams
-    },
-    run: () => kalvionGet('/api/ipo/list')
-  },
-  {
-    declaration: {
-      name: 'kalvion_ipo_applications',
-      description: "The owner's IPO applications recorded on the IPO desk.",
-      parametersJsonSchema: noParams
-    },
-    run: () => kalvionGet('/api/ipo/applications')
-  },
-  {
-    declaration: {
-      name: 'kalvion_ipo_allotments',
-      description: "The owner's IPO allotment results.",
-      parametersJsonSchema: noParams
-    },
-    run: () => kalvionGet('/api/ipo/allotments')
-  }
 ];

@@ -1,0 +1,453 @@
+import { AgentTool } from './types.js';
+import { kalvionRequest } from './kalvion.js';
+import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
+
+// Kalvion's IPO desk, portfolio, strategies, banks and health, summarised for WhatsApp (Kalvion's raw replies
+// are tens of kilobytes). Every IPO answer carries how fresh the data is, because it only moves while the
+// signed-in IPO Premium browser is feeding Kalvion.
+
+const IST = 'Asia/Kolkata';
+export function istStamp(epochSeconds: number | null | undefined): string | null {
+  if (!epochSeconds) return null;
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: IST, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).format(new Date(epochSeconds * 1000)) + ' IST';
+}
+const minutesAgo = (epochSeconds: number | null | undefined, now = Date.now()) =>
+  epochSeconds ? Math.max(0, Math.round((now / 1000 - epochSeconds) / 60)) : null;
+const round = (n: unknown, d = 2) => (typeof n === 'number' && isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
+
+export function freshness(status: any, now = Date.now()) {
+  const page = status?.last_capture?.at ?? null;
+  const sync = status?.last_sync ?? null;
+  const pageAgo = minutesAgo(page, now);
+  const stale = pageAgo === null || pageAgo > 60;
+  return {
+    last_page_from_ipo_premium: istStamp(page),
+    minutes_ago: pageAgo,
+    last_full_sync: istStamp(sync),
+    full_sync_minutes_ago: minutesAgo(sync, now),
+    stale,
+    note: stale
+      ? 'IPO data may be stale: no page from IPO Premium in the last hour. Say so, with the time above. kalvion_ipo_sync_now asks for a fresh sync.'
+      : 'Fresh. Quote figures as of the time above.'
+  };
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/\b(ltd|limited|india|the|mainboard|sme)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+
+export function findIpo(query: unknown, rows: any[]): { row?: any; candidates?: string[] } {
+  const q = String(query ?? '').trim();
+  if (/^\d+$/.test(q)) {
+    const row = rows.find(r => String(r.id ?? r.ipo_id) === q);
+    if (row) return { row };
+  }
+  const n = norm(q);
+  if (!n) return { candidates: [] };
+  const hits = rows.filter(r => norm(r.name).includes(n) || n.split(' ').every(w => norm(r.name).includes(w)));
+  // an IPO still in play beats one that listed long ago with a similar name
+  const rank = (r: any) => ({ open: 0, closed: 1, upcoming: 2, listed: 3 } as Record<string, number>)[r.status] ?? 4;
+  hits.sort((a, b) => rank(a) - rank(b));
+  if (hits.length === 1 || (hits.length > 1 && rank(hits[0]) < rank(hits[1]))) return { row: hits[0] };
+  return { candidates: hits.slice(0, 6).map(r => `${r.name} (id ${r.id ?? r.ipo_id}, ${r.status})`) };
+}
+
+const band = (r: any) => (r.price_low && r.price_high && r.price_low !== r.price_high ? `₹${r.price_low}-${r.price_high}` : r.price_high ? `₹${r.price_high}` : null);
+
+export function briefIpo(r: any) {
+  const perLot = typeof r.gmp === 'number' && r.lot_size ? Math.round(r.gmp * r.lot_size) : null;
+  return {
+    id: r.id,
+    name: r.name,
+    board: r.board,
+    status: r.status,
+    open: r.open,
+    close: r.close,
+    price_band: band(r),
+    lot_size: r.lot_size,
+    issue_size: r.issue_size,
+    gmp: r.gmp,
+    gmp_pct: r.gmp_pct,
+    gmp_as_of_day: r.gmp_at,
+    gmp_is_latest_list_reading: r.gmp_source === 'list',
+    expected_profit_per_lot: perLot,
+    subscription_times: r.subscription,
+    retail_subscription_times: r.sub_individual,
+    allotment_day: r.allotment_day,
+    listing_day: r.listing
+  };
+}
+
+export function briefListed(r: any) {
+  const q = r.quote || {};
+  return {
+    id: r.id,
+    name: r.name,
+    listed_on: r.listing,
+    issue_price: r.price_high,
+    last_gmp: r.last_gmp ?? r.gmp,
+    listing_price: r.listing_price,
+    listing_gain_pct: r.listing_gain_pct,
+    listing_gain_per_lot: r.listing_price && r.price_high && r.lot_size ? Math.round((r.listing_price - r.price_high) * r.lot_size) : null,
+    symbol: q.symbol,
+    now: q.ltp,
+    now_vs_issue_pct: q.vs_issue_pct,
+    now_vs_listing_pct: q.vs_listing_pct
+  };
+}
+
+async function ipoListAndStatus() {
+  const [list, status] = await Promise.all([kalvionRequest('GET', '/api/ipo/list', { timeoutMs: 60000 }), kalvionRequest('GET', '/api/ipo/status')]);
+  if (!list.ok) return { error: list.error, detail: list.detail };
+  return { rows: list.data.ipos as any[], status: status.ok ? status.data : null };
+}
+
+const fail = (r: { ok: false; error: string; detail?: string }) => ({ error: r.error, detail: r.detail });
+const noParams = { type: 'object', properties: {} };
+const ipoParam = { ipo: { type: 'string', description: 'IPO name (or part of it) or its Kalvion id.' } };
+
+export const deskTools: AgentTool[] = [
+  // ------------------------------------------------------------------ IPO desk
+  {
+    declaration: {
+      name: 'kalvion_ipo_overview',
+      description:
+        'The IPO desk at a glance: IPOs open now, closed and awaiting listing, and upcoming, each with price band, lot, GMP, expected profit per lot and subscription; plus the five most recent listings, and how fresh the data is. Use for any "IPOs / GMP / what to apply" question.',
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const got = await ipoListAndStatus();
+      if ('error' in got) return got;
+      const by = (s: string) => got.rows.filter(r => r.status === s).map(briefIpo);
+      const listed = got.rows.filter(r => r.status === 'listed').sort((a, b) => String(b.listing).localeCompare(String(a.listing)));
+      return {
+        data_freshness: freshness(got.status),
+        open_now: by('open'),
+        closed_awaiting_listing: by('closed'),
+        upcoming: by('upcoming'),
+        recently_listed: listed.slice(0, 5).map(briefListed)
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_detail',
+      description: 'Everything about one IPO: dates, price, lot, GMP history, subscription by category and its history, listing.',
+      parametersJsonSchema: { type: 'object', properties: ipoParam, required: ['ipo'] }
+    },
+    run: async args => {
+      const got = await ipoListAndStatus();
+      if ('error' in got) return got;
+      const { row, candidates } = findIpo(args.ipo, got.rows);
+      if (!row) return { error: 'Which IPO?', candidates };
+      const d = await kalvionRequest('GET', `/api/ipo/ipos/${row.id}`);
+      if (!d.ok) return fail(d);
+      const det = d.data.detail || {};
+      return {
+        data_freshness: freshness(got.status),
+        ipo: row.status === 'listed' ? { ...briefIpo(row), ...briefListed(row) } : briefIpo(row),
+        lead_managers: row.lead_managers,
+        subscription_by_category: det.subscription,
+        gmp_history: (d.data.gmp_history || []).slice(-15),
+        subscription_history: (d.data.sub_history || []).slice(-8).map((s: any) => ({ at: istStamp(s.at), times: s.times })),
+        about: typeof det.about === 'string' ? det.about.slice(0, 1500) : undefined,
+        url: row.url
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_listed',
+      description: 'Recently listed IPOs: issue price, last GMP before listing, listing price and gain, and where the stock trades now.',
+      parametersJsonSchema: { type: 'object', properties: { limit: { type: 'number', description: '1-40, default 12.' } } }
+    },
+    run: async args => {
+      const got = await ipoListAndStatus();
+      if ('error' in got) return got;
+      const limit = Math.min(Math.max(Number(args.limit) || 12, 1), 40);
+      const listed = got.rows.filter(r => r.status === 'listed').sort((a, b) => String(b.listing).localeCompare(String(a.listing)));
+      return { listed: listed.slice(0, limit).map(briefListed), prices_note: '"now" is the last traded price from Upstox.' };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_my_bids',
+      description: "The owner's IPO bids placed through IPO Premium, per IPO and per family account: status, quantity, price, allotment and gain.",
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/ipo/bids');
+      if (!r.ok) return fail(r);
+      return {
+        ipos: r.data.map((g: any) => ({
+          ipo: g.name,
+          listing: g.listing,
+          listing_price: g.listing_price,
+          summary: g.summary,
+          bids: g.bids.map((b: any) => ({ account: b.name, status: b.status, reason: b.reason || undefined, category: b.category, qty: b.qty, price: b.price, amount: b.total, allotted: b.allotted, gain: b.gain, placed_at: b.placed_at }))
+        }))
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_allotments',
+      description: 'Allotment results per IPO and family account (allotted or not), from IPO Premium\'s checker.',
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/ipo/allotments');
+      if (!r.ok) return fail(r);
+      return {
+        ipos: r.data.slice(0, 20).map((g: any) => ({
+          ipo: g.company,
+          checked: istStamp(g.checked),
+          allotted_applications: g.allotted_apps,
+          allotted_shares: g.allotted_shares,
+          results: g.rows.map((x: any) => ({ account: x.name, result: x.result, allotted: x.allotted }))
+        }))
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_recent_events',
+      description: 'The IPO desk\'s latest events: GMP moves, subscription updates, allotment results, new IPOs, feed problems.',
+      parametersJsonSchema: { type: 'object', properties: { limit: { type: 'number', description: '1-40, default 15.' } } }
+    },
+    run: async args => {
+      const r = await kalvionRequest('GET', '/api/ipo/events');
+      if (!r.ok) return fail(r);
+      const limit = Math.min(Math.max(Number(args.limit) || 15, 1), 40);
+      return { events: r.data.slice(0, limit).map((e: any) => ({ at: istStamp(e.at), kind: e.kind, title: e.title, text: e.body })) };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_sync_now',
+      description: 'Ask the IPO Premium browser (on the server) to read IPO Premium again right away: fresh GMP, subscription, bids and accounts in about a minute. Use when the data is stale or the owner asks for the latest.',
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('POST', '/api/ipo/sync');
+      if (!r.ok) return fail(r);
+      return {
+        asked: true,
+        extension_paired: r.data.paired,
+        data_freshness: freshness(r.data),
+        note: r.data.paired ? 'The browser picks this up within about 30 s; a full sync takes about a minute.' : 'No browser extension is paired with Kalvion, so nothing will sync until it is.'
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_check_allotment',
+      description: "Ask IPO Premium's allotment checker for one IPO's results for every family account (runs in the IPO Premium browser; results arrive in a minute or two, see kalvion_ipo_allotments).",
+      parametersJsonSchema: { type: 'object', properties: ipoParam, required: ['ipo'] }
+    },
+    run: async args => {
+      const got = await ipoListAndStatus();
+      if ('error' in got) return got;
+      const { row, candidates } = findIpo(args.ipo, got.rows);
+      if (!row) return { error: 'Which IPO?', candidates };
+      const r = await kalvionRequest('POST', `/api/ipo/allotments/check/${row.id}`);
+      if (!r.ok) return fail(r);
+      return { asked: true, ipo: row.name, note: 'Checks run in the IPO Premium browser; ask again in a couple of minutes for the results.' };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_apply_prepare',
+      description:
+        'Prepare an IPO bid through IPO Premium for one or more family accounts. It does NOT place it: it returns a summary and a 4-digit code, and the bid is placed only if the owner replies "CONFIRM <code>" within 2 minutes. Use kalvion_ipo_apply_options first if the category, accounts or lots are unclear.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          ...ipoParam,
+          accounts: { type: 'array', items: { type: 'string' }, description: 'Family account names as in IPO Premium, or ["all"].' },
+          lots: { type: 'number', description: 'Lots per account.' },
+          category: { type: 'string', description: 'Category label, e.g. "Retail". Defaults to the first (usually retail).' },
+          price: { type: 'number', description: 'Bid price. Defaults to the top of the band (cut-off).' }
+        },
+        required: ['ipo', 'accounts', 'lots']
+      }
+    },
+    run: async args => {
+      const v = await kalvionRequest('GET', '/api/ipo/apply');
+      if (!v.ok) return fail(v);
+      const { row, candidates } = findIpo(args.ipo, v.data.ipos.map((i: any) => ({ ...i, id: i.ipo_id })));
+      if (!row) return { error: 'That IPO is not open for bids on IPO Premium right now.', open_for_bids: v.data.ipos.map((i: any) => i.name), candidates };
+      const cats: any[] = row.categories || [];
+      const cat = args.category ? cats.find(c => c.label.toLowerCase().includes(String(args.category).toLowerCase())) : cats[0];
+      if (!cat) return { error: 'Unknown category.', categories: cats.map(c => c.label) };
+      const wanted: string[] = (args.accounts || []).map((a: any) => String(a).toLowerCase().trim());
+      const accounts = wanted.includes('all') ? v.data.accounts : v.data.accounts.filter((a: any) => wanted.some(w => a.name.toLowerCase().includes(w)));
+      if (!accounts.length) return { error: 'No matching family accounts.', accounts: v.data.accounts.map((a: any) => a.name) };
+      const lots = Math.round(Number(args.lots));
+      const price = Number(args.price) || cat.price_max;
+      const qty = lots * (cat.qty_per_lot || 0);
+      const summary =
+        `Bid in *${row.name}* (${cat.label}): *${lots} lot${lots > 1 ? 's' : ''}* (${qty} shares) at ₹${price} = *₹${Math.round(qty * price).toLocaleString('en-IN')}* per account, ` +
+        `for ${accounts.map((a: any) => a.name).join(', ')}` +
+        (row.bid_by?.length ? `. Already bid: ${row.bid_by.join(', ')}` : '');
+      const body = { ipo_id: row.ipo_id, category_id: cat.id, account_ids: accounts.map((a: any) => a.ext_id), lots, price };
+      const action = preparePending(summary, async () => {
+        const r = await kalvionRequest('POST', '/api/ipo/apply', { body });
+        if (!r.ok) return `❌ Not placed. ${r.detail || r.error}`;
+        return `✅ Sent to IPO Premium: ${summary}. The browser submits it now; ask me for your bids in a minute to see the result.`;
+      });
+      return {
+        needs_confirmation: true,
+        code: action.code,
+        expires_in_minutes: CONFIRM_TTL_MS / 60000,
+        summary,
+        tell_owner: `Show the summary and ask them to reply exactly "CONFIRM ${action.code}" within 2 minutes (or CANCEL). Nothing is placed until then.`
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_ipo_apply_options',
+      description: 'IPOs that IPO Premium is taking bids for now, with categories, price band, lots allowed and shares per lot, the family accounts, and who has already bid.',
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/ipo/apply');
+      if (!r.ok) return fail(r);
+      return {
+        ipos: r.data.ipos.map((i: any) => ({
+          name: i.name, close: i.close, gmp: i.gmp, already_bid_by: i.bid_by,
+          categories: (i.categories || []).map((c: any) => ({ label: c.label, price: `₹${c.price_min}-${c.price_max}`, lots: c.lots?.length ? `${c.lots[0]}-${c.lots[c.lots.length - 1]}` : null, shares_per_lot: c.qty_per_lot }))
+        })),
+        accounts: r.data.accounts.map((a: any) => a.name)
+      };
+    }
+  },
+  // ------------------------------------------------------------------ money and strategies
+  {
+    declaration: {
+      name: 'kalvion_portfolio',
+      description: "The owner's combined stock portfolio across every linked broker account: totals, day P&L, each holding and each account.",
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/portfolio', { timeoutMs: 60000 });
+      if (!r.ok) return fail(r);
+      const p = r.data;
+      return {
+        as_of: istStamp(p.as_of),
+        totals: p.totals,
+        holdings: (p.holdings || []).map((h: any) => ({ symbol: h.symbol, name: h.name, qty: h.quantity, avg: round(h.average_price), ltp: h.ltp, invested: round(h.invested, 0), current: round(h.current, 0), pnl: round(h.pnl, 0), pnl_pct: round(h.pnl_pct), day_pnl: round(h.day_pnl, 0) })),
+        accounts: (p.accounts || []).map((a: any) => ({ broker: a.broker_name, label: a.label, holder: a.holder, state: a.state, message: a.message || undefined, holdings: a.holdings, current: round(a.current, 0) }))
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_strategies_live',
+      description: "This week's mock (paper) trades of the Alpha and Beta option strategies, run by their rule engines: status, P&L, credit, target, open legs, latest events, next entry.",
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/portfolio/paper', { timeoutMs: 90000 });
+      if (!r.ok) return fail(r);
+      const pos = (p: any) => p && ({
+        expiry: p.expiry, status: p.status, entered: p.entry_t, pnl: p.status === 'closed' ? p.result?.pnl : p.pnl,
+        net_after_charges: p.result?.net, credit: round(p.credit, 0), target: p.target, exit_rule: p.exit_rule,
+        rolls: p.rolls, redeploys: p.redeploys, adjustments: p.adjustments,
+        open_legs: (p.open_legs || p.legs || []).filter((l: any) => !l.t_out).slice(0, 8).map((l: any) => `${l.side < 0 ? 'Sell' : 'Buy'} ${l.k} ${l.typ}${l.tag === 'cover' ? ' (cover)' : ''} @ ${l.entry}`),
+        latest_events: (p.events || []).slice(-3).map((e: any) => `${e.t}: ${e.title}`),
+        data_pending_for: p.pending_days?.length ? p.pending_days : undefined
+      });
+      return {
+        prices_through: r.data.data_through,
+        market_open: r.data.market_open,
+        strategies: r.data.strategies.map((s: any) => ({ strategy: s.strategy, this_week: pos(s.current), last_cycle: s.current ? undefined : pos(s.previous), next_entry: s.next?.entry_t, next_expiry: s.next?.expiry })),
+        note: 'Mock trades, not real orders.'
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_strategy_stats',
+      description: 'Backtest record of the Alpha or Beta strategy over every week in the database: win rate, total and net P&L, worst week, plus the most recent weeks.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: { strategy: { type: 'string', enum: ['alpha', 'beta'] }, recent: { type: 'number', description: 'Recent weeks to include, default 8.' } },
+        required: ['strategy']
+      }
+    },
+    run: async args => {
+      const r = await kalvionRequest('GET', '/api/protos/weeks', { query: { strategy: String(args.strategy || 'beta').toLowerCase() }, timeoutMs: 120000 });
+      if (!r.ok) return fail(r);
+      const weeks = [...(r.data.weeks || [])].sort((a: any, b: any) => String(b.expiry).localeCompare(String(a.expiry)));
+      return { strategy: r.data.strategy, rules: r.data.rules, summary: r.data.summary, data_through: r.data.through, recent_weeks: weeks.slice(0, Math.min(Number(args.recent) || 8, 30)) };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_bank_overview',
+      description: "The owner's bank accounts from their e-statements: balances (and the date of each), money in and out by month, spending by category.",
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/banks/overview');
+      return r.ok ? r.data : fail(r);
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_bank_transactions',
+      description: 'Bank transactions from the e-statements, newest first. Filter by month (YYYY-MM), words in the description (a person, merchant, UPI), or bank id.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          month: { type: 'string', description: 'YYYY-MM' },
+          search: { type: 'string' },
+          bank: { type: 'string', description: 'Bank id, e.g. dcb, dbs, kotak, au.' },
+          limit: { type: 'number', description: '1-60, default 25.' }
+        }
+      }
+    },
+    run: async args => {
+      const limit = Math.min(Math.max(Number(args.limit) || 25, 1), 60);
+      const r = await kalvionRequest('GET', '/api/banks/transactions', { query: { month: args.month, q: args.search, bank: args.bank, limit } });
+      if (!r.ok) return fail(r);
+      return { transactions: r.data.map((t: any) => ({ day: t.day, bank: t.bank, account: t.account, description: t.description, amount: t.amount, balance: t.balance, category: t.category })) };
+    }
+  },
+  // ------------------------------------------------------------------ health
+  {
+    declaration: {
+      name: 'kalvion_system_status',
+      description: 'Is everything healthy: Upstox login, options database freshness and daily update, IPO Premium feed, bank statements feed.',
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const [up, db, ipo, banks] = await Promise.all(
+        ['/api/upstox/status', '/api/db/status', '/api/ipo/status', '/api/banks/status'].map(p => kalvionRequest('GET', p))
+      );
+      const v = (r: any) => (r.ok ? r.data : { error: r.error });
+      const u = v(up), d = v(db), i = v(ipo), b = v(banks);
+      return {
+        upstox: u.error ? u : { token_valid: u.valid, account: u.user, auto_login: u.auto_login, token_age_hours: u.token_age_s ? round(u.token_age_s / 3600, 1) : null, error: u.error || undefined },
+        options_database: d.error ? d : { last_expiry: d.last_expiry, index_through: d.index_last, updated: d.updated, daily_update: d.update },
+        ipo_feed: i.error ? i : { paired: i.paired, ...freshness(i) },
+        bank_statements: b.error ? b : { last_ingest: istStamp(b.last_ingest), statements: b.statements, locked: b.locked, unreadable: b.unreadable }
+      };
+    }
+  },
+  {
+    declaration: {
+      name: 'kalvion_upstox_relogin',
+      description: 'Log Kalvion in to Upstox again (automatic TOTP login) when the token is invalid. Checks first and does nothing if the token still works, unless force is true.',
+      parametersJsonSchema: { type: 'object', properties: { force: { type: 'boolean' } } }
+    },
+    run: async args => {
+      const s = await kalvionRequest('GET', '/api/upstox/status');
+      if (s.ok && s.data.valid && !args.force) return { done: false, note: 'The Upstox token is valid; nothing to do.', account: s.data.user };
+      const r = await kalvionRequest('POST', '/api/upstox/token/refresh', { timeoutMs: 120000 });
+      return r.ok ? { done: true, token_valid: r.data.valid, account: r.data.user } : fail(r);
+    }
+  }
+];
