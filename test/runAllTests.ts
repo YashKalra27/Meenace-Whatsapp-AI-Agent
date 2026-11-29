@@ -24,7 +24,7 @@ const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminde
 const { preparePending, confirmPending } = await import('../src/actions/pending.js');
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
 const { findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
-const { transcriptionOrder } = await import('../src/agent/gemini.js');
+const { transcriptionOrder, hedged } = await import('../src/agent/gemini.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
 const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
@@ -167,6 +167,25 @@ assert(synced?.asked === true && seen.some(x => x.url === '/api/ipo/sync' && x.m
 console.log('\n📋 Suite 5b2: Strategy Next Step and Model Order');
 assert(/Monday, 30 November at 11:30 \(IST\) for the 2026-12-08 expiry/.test(nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } })), 'A waiting cycle names its own entry day, not the following cycle', nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } }));
 assert(/closed\. Next entry: Thursday, 3 December at 09:30/.test(nextStep({ current: { status: 'closed', expiry: '2026-12-01' }, next: { entry_t: '2026-12-03 09:30', expiry: '2026-12-08' } })), 'A closed cycle points at the next entry');
+{
+  const sleep = (ms: number, v: string, fail = false) => (signal: AbortSignal) => new Promise<string>((res, rej) => {
+    const t = setTimeout(() => (fail ? rej(new Error('503')) : res(v)), ms);
+    signal.addEventListener('abort', () => { clearTimeout(t); rej(new Error('aborted')); });
+  });
+  const calls: string[] = [];
+  const plan = (p: Record<string, (s: AbortSignal) => Promise<string>>) => (m: string, s: AbortSignal) => { calls.push(m); return p[m](s); };
+  let r = await hedged('a', 'b', plan({ a: sleep(5, 'A'), b: sleep(5, 'B') }), 50);
+  assert(r.model === 'a' && calls.join() === 'a', 'A fast primary answers alone (no extra request)');
+  calls.length = 0;
+  r = await hedged('a', 'b', plan({ a: sleep(300, 'A'), b: sleep(10, 'B') }), 30);
+  assert(r.model === 'b' && r.result === 'B' && calls.join() === 'a,b', 'A slow primary is overtaken by the backup');
+  calls.length = 0;
+  r = await hedged('a', 'b', plan({ a: sleep(5, '', true), b: sleep(5, 'B') }), 1000);
+  assert(r.model === 'b', 'A failing primary hands over at once, without waiting for the hedge delay');
+  let failed = false;
+  try { await hedged('a', 'b', plan({ a: sleep(5, '', true), b: sleep(5, '', true) }), 1000); } catch { failed = true; }
+  assert(failed, 'When both fail the error goes on to the next fallback');
+}
 assert(transcriptionOrder(['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']).join() === 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash', 'Voice notes go to the fast lite models first');
 
 console.log('\n📋 Suite 5c: IPO Bids Need CONFIRM');

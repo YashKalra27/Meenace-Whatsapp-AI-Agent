@@ -26,6 +26,43 @@ const gemini = geminiApiKey
   ? new GoogleGenAI({ apiKey: geminiApiKey, httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } } })
   : null;
 
+// Google's free-tier latency swings: measured 30 Nov 2026, 3.5-flash-lite took 0.8 s in one hour and 9 s (with 503s)
+// the next, while 3.1-flash-lite stayed at 1.2-1.7 s. So if the first model hasn't answered after HEDGE_MS (or fails),
+// the second starts too and the first answer wins; the loser is cancelled. Costs an extra request only when slow.
+const HEDGE_MS = Number(process.env.GEMINI_HEDGE_MS ?? 4000);
+
+export async function hedged<T>(primary: string, backup: string, start: (model: string, signal: AbortSignal) => Promise<T>,
+                                hedgeMs: number): Promise<{ result: T; model: string }> {
+  return new Promise((resolve, reject) => {
+    const controllers: AbortController[] = [];
+    let settled = false, running = 0, backupStarted = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const run = (model: string) => {
+      const c = new AbortController();
+      controllers.push(c);
+      running++;
+      start(model, c.signal).then(result => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        controllers.forEach(x => x !== c && x.abort());
+        resolve({ result, model });
+      }, err => {
+        running--;
+        if (settled) return;
+        if (model === primary && !backupStarted) return startBackup();
+        if (running === 0) { settled = true; clearTimeout(timer); reject(err); }
+      });
+    };
+    const startBackup = () => {
+      if (settled || backupStarted) return;
+      backupStarted = true;
+      run(backup);
+    };
+    run(primary);
+    timer = setTimeout(startBackup, hedgeMs);
+  });
+}
+
 // Guards against a model stuck calling tools in a loop; most replies need one or two rounds
 const MAX_TOOL_ROUNDS = 6;
 
@@ -74,17 +111,28 @@ export async function processWithAgent(params: {
     maxOutputTokens: 2048
   };
 
-  // A model that has failed in this request isn't asked again; the conversation (including tool results) carries over
+  // A model that has failed in this request isn't asked again; the conversation (including tool results) carries over.
+  // While the next model is also a lite one, the two are hedged (see hedged()): the faster answer wins.
   let modelIndex = 0;
+  let answeredBy = geminiModels[0];
+  const call = (model: string, abortSignal?: AbortSignal) =>
+    gemini.models.generateContent({ model, contents, config: { ...config, abortSignal, httpOptions: { timeout: timeoutFor(model) } } });
   const generate = async () => {
     for (;;) {
+      const model = geminiModels[modelIndex];
+      const backup = geminiModels[modelIndex + 1];
+      const hedge = HEDGE_MS > 0 && /lite/.test(model) && backup && /lite/.test(backup);
       try {
-        const model = geminiModels[modelIndex];
-        return await gemini.models.generateContent({ model, contents, config: { ...config, httpOptions: { timeout: timeoutFor(model) } } });
+        const { result, model: winner } = hedge
+          ? await hedged(model, backup, call, HEDGE_MS)
+          : { result: await call(model), model };
+        answeredBy = winner;
+        return result;
       } catch (err: any) {
-        if (!retryable(err) || modelIndex >= geminiModels.length - 1) throw err;
-        console.warn(`[GEMINI] ${geminiModels[modelIndex]} unavailable (${err.status ?? err.name}), trying ${geminiModels[modelIndex + 1]}`);
-        modelIndex++;
+        const step = hedge ? 2 : 1;                   // a failed hedge has used up both lite models
+        if (!retryable(err) || modelIndex + step >= geminiModels.length) throw err;
+        console.warn(`[GEMINI] ${hedge ? `${model} and ${backup}` : model} unavailable (${err.status ?? err.name}), trying ${geminiModels[modelIndex + step]}`);
+        modelIndex += step;
       }
     }
   };
@@ -109,7 +157,7 @@ export async function processWithAgent(params: {
     }
 
     const reply = toWhatsApp(response.text?.trim() || 'Done.');
-    return { reply, toolsUsed, model: geminiModels[modelIndex] };
+    return { reply, toolsUsed, model: answeredBy };
   } catch (apiError: any) {
     console.warn('[GEMINI API ERROR]', apiError.message);
     const quotaExhausted = apiError instanceof ApiError && apiError.status === 429;
