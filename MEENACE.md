@@ -6,7 +6,7 @@ Read this before changing Meenace. It explains what Meenace is, how it is wired,
 
 Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side control room of **Kalvion**. Yash sends a WhatsApp message (text, voice note, photo or PDF) to Meenace's business number; Meenace answers with **Gemini**: general chat and questions like any assistant, current information from free web sources, and live Kalvion data and actions through tools. It **remembers each person's preferences, likes and dislikes** across conversations, sets **reminders**, pushes **IPO desk alerts**, and relays the **Alpha/Beta paper bots'** updates.
 
-- **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Only the owner can relay messages (`message_user`) and manage members. Any other number is logged as `ignored` and gets **no reply at all**.
+- **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Messages can be passed with `message_user`: the owner to anyone, a member to the owner only. Only the owner manages members. Any other number is logged as `ignored` and gets **no reply at all**.
 - **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, the Alpha and Beta paper bots on the Oracle server (`bots/`, controlled through kalvion-agent, the former EC2 control), and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
 - **Meenace's role in the ecosystem:** the phone-side window into Kalvion: market data, Upstox account, combined portfolio, Alpha/Beta (live paper trades, backtest record), banks, the IPO desk (with data freshness on every answer) and system health. Actions: IPO sync now, allotment checks and Upstox re-login run directly; **IPO bids, stock orders (Upstox and Groww accounts), order cancels and adding members need `CONFIRM <code>`**, typed or spoken (section 7). Option orders stay unavailable.
 - **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on.
@@ -34,7 +34,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 ```
 
 - **Runtime:** Node 22, TypeScript run directly with `tsx`, Express 4, ES modules (`"type": "module"`, imports end in `.js`).
-- **Model:** `@google/genai` SDK. `GEMINI_MODEL` (default `gemini-3.6-flash`) first, then `GEMINI_FALLBACK_MODELS` (default `gemini-3.5-flash,gemini-3.5-flash-lite`) when a model is over quota, overloaded or slower than `GEMINI_TIMEOUT_MS` (35 s). One attempt per model (the SDK's own retries are off).
+- **Model:** `@google/genai` SDK. `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) first, then `GEMINI_FALLBACK_MODELS` (default `gemini-3.1-flash-lite,gemini-3.6-flash`) when a model is over quota, overloaded or slower than `GEMINI_TIMEOUT_MS` (25 s). One attempt per model (the SDK's own retries are off). **Lite first, for speed** (measured 30 Nov 2026 with the real prompt and 47 tools): flash-lite answers in ~1 s and picks the same tools, while the free tier of 3.5/3.6-flash allows only 20 requests a day per model (a message takes 2-3) and took 23-140 s a call. Voice notes are transcribed by the lite models first. On arrival each message is marked read with WhatsApp's typing indicator.
 - **Hosting (since 2026-11-28):** Docker container `meenace` on Kalvion's Oracle Always Free server, next to Kalvion, host networking, built from a copy of this repo at `~/meenace` (Kalvion repo: `deploy/oracle/meenace-compose.yml`). Meta reaches `/webhook` only, through Tailscale Funnel; the admin API is not public. Render is retired.
 - **State:** JSON files under `DATA_DIR` (`~/meenace/data` on the server, backed up nightly): `memory.json` (memories, alert settings, held messages), `reminders.json`, `conversations.json`, `windows.json`, `webhook_logs.json`.
 
@@ -51,7 +51,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/tools/kalvion.ts` | Kalvion HTTP client (`kalvionGet` truncating, `kalvionRequest` full/POST) and market/account/bot tools |
 | `src/tools/desk.ts` | IPO desk (overview with freshness, detail, listed, bids, allotments, events, sync, allotment check, bid prepare), portfolio, strategies, banks, system status, Upstox re-login |
 | `src/tools/memory.ts` / `src/memory/store.ts` | Long-term memory per person, alert settings, messages held while the 24 h window was closed |
-| `src/users/registry.ts` / `src/tools/users.ts` | Owner + members; owner-only `users_list`, `message_user`, `user_add_prepare`, `user_remove_prepare` |
+| `src/users/registry.ts` / `src/tools/users.ts` | Owner + members; owner-only `users_list`, `user_add_prepare`, `user_remove_prepare`; `message_user` (owner → anyone, member → owner) |
 | `src/tools/brokers.ts` | `stock_order_accounts`, `stock_order_prepare`, `stock_order_cancel_prepare` (Kalvion `/api/brokers/orders*`) |
 | `src/delivery.ts` | Sends inside WhatsApp's 24 h window, else holds (or drops stale snapshots) |
 | `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders per person (one-off, daily, weekdays, weekly; IST), said back as today/tomorrow, with a record of what was sent |
@@ -72,8 +72,8 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `OWNER_PHONE` | **yes** | Owner's WhatsApp number, digits with country code (`91…`). Unset = Meenace ignores everyone |
 | `OWNER_NAME` | no | Name used in the persona. Default `Yash` |
 | `GEMINI_API_KEY` | yes | Google AI Studio key |
-| `GEMINI_MODEL` | no | Default `gemini-3.6-flash` |
-| `GEMINI_FALLBACK_MODELS` | no | Comma-separated, default `gemini-3.5-flash,gemini-3.5-flash-lite` |
+| `GEMINI_MODEL` | no | Default `gemini-3.5-flash-lite` |
+| `GEMINI_FALLBACK_MODELS` | no | Comma-separated, default `gemini-3.1-flash-lite,gemini-3.6-flash` |
 | `GEMINI_TIMEOUT_MS` | no | Per-model attempt limit, default 35000 |
 | `WHATSAPP_TOKEN` | yes | Permanent System User token (Meta Business Settings → System Users) |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | ID of Meenace's registered number (find it with `whatsapp_biz_phone_numbers`) |

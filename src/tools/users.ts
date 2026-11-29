@@ -6,7 +6,8 @@ import { windowManager } from '../whatsapp/windowManager.js';
 
 const mask = (phone: string) => `+${phone.slice(0, 2)} •••• ${phone.slice(-4)}`;
 
-// The owner's controls over who can use Meenace, and relaying messages to them. Members never see these tools.
+// The owner's controls over who can use Meenace (members never see these), and passing messages: the owner to
+// anyone, a member to the owner only.
 export const userTools: AgentTool[] = [
   {
     ownerOnly: true,
@@ -20,11 +21,10 @@ export const userTools: AgentTool[] = [
     })
   },
   {
-    ownerOnly: true,
     declaration: {
       name: 'message_user',
       description:
-        'Pass a message from the owner to another Meenace user (e.g. "tell Ravi dinner is at 9"). Write the message as the owner wants it said. If WhatsApp\'s 24-hour window with them is closed, it is delivered as soon as they next message Meenace.',
+        'Pass a message to another Meenace user (e.g. "tell Ravi dinner is at 9", "send Yash: come down"). The owner can message anyone; a member can message the owner only. Write the message as the sender wants it said. If WhatsApp\'s 24-hour window with them is closed, it is delivered as soon as they next message Meenace.',
       parametersJsonSchema: {
         type: 'object',
         properties: { to: { type: 'string', description: 'Their name.' }, message: { type: 'string' } },
@@ -32,8 +32,11 @@ export const userTools: AgentTool[] = [
       }
     },
     run: async (args, ctx) => {
-      const hits = findUsers(String(args.to || '')).filter(u => u.phone !== ctx.phone);
-      if (hits.length !== 1) return { error: hits.length ? 'Which one?' : 'No Meenace user by that name.', users: allUsers().map(u => u.name) };
+      const reachable = (u: { phone: string; role: string }) => u.phone !== ctx.phone && (ctx.role === 'owner' || u.role === 'owner');
+      const hits = findUsers(String(args.to || '')).filter(reachable);
+      if (!hits.length && ctx.role !== 'owner' && findUsers(String(args.to || '')).some(u => u.phone !== ctx.phone))
+        return { error: 'Members can pass messages to the owner only.', owner: allUsers().find(u => u.role === 'owner')?.name };
+      if (hits.length !== 1) return { error: hits.length ? 'Which one?' : 'No Meenace user by that name.', users: allUsers().filter(reachable).map(u => u.name) };
       const text = String(args.message || '').trim();
       if (!text) return { error: 'Empty message.' };
       const result = await deliver(hits[0].phone, `📨 *Message from ${ctx.name}*\n${text}`);

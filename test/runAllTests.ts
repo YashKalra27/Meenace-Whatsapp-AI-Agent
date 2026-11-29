@@ -26,7 +26,7 @@ const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/we
 const { findIpo, freshness } = await import('../src/tools/desk.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
-const { addMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
+const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
 const { pickAccount } = await import('../src/tools/brokers.js');
 const { toolsFor } = await import('../src/tools/index.js');
 
@@ -245,8 +245,14 @@ assert(memoryStore.list(BRO).length === 1 && !memoryStore.list(OWNER).some(m => 
 assert(!/cricket/.test(buildSystemPrompt({ ...broCtx, phone: OWNER, name: 'Yash', role: 'owner' })) && /cricket/i.test(buildSystemPrompt(broCtx)), "One person's memory never reaches the other's prompt");
 await executeTool('reminder_set', { text: 'Bro reminder', in_minutes: 30 }, broCtx);
 assert(reminderStore.list(BRO).length === 1 && !reminderStore.list(OWNER).some(r => r.text === 'Bro reminder'), 'Reminders are kept per person');
-assert(!toolsFor(broCtx).some(t => t.declaration.name === 'message_user' || t.declaration.name === 'user_add_prepare'), 'Members do not get the owner-only tools');
-assert(/Only the owner/.test(((await executeTool('message_user', { to: 'Yash', message: 'x' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
+assert(!toolsFor(broCtx).some(t => t.declaration.name === 'user_add_prepare' || t.declaration.name === 'users_list'), 'Members do not get the owner-only tools');
+assert(/Only the owner/.test(((await executeTool('user_remove_prepare', { name: 'Kabir' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
+assert(toolsFor(broCtx).some(t => t.declaration.name === 'message_user'), 'Members can pass a message (to the owner)');
+const toOwner: any = await executeTool('message_user', { to: 'Yash', message: 'Wake up' }, broCtx);
+assert(toOwner?.to === 'Yash' && /delivered now|held/.test(toOwner?.result || ''), 'A member can message the owner', JSON.stringify(toOwner));
+addMember('919800000003', 'Riya Mehta', 'cousin');
+assert(/owner only/.test(((await executeTool('message_user', { to: 'Riya', message: 'x' }, broCtx)) as any)?.error || ''), 'A member cannot message another member');
+removeMember('919800000003');
 assert(toolsFor(broCtx).some(t => t.declaration.name === 'kalvion_ipo_overview') && toolsFor(broCtx).some(t => t.declaration.name === 'stock_order_prepare'), 'Members get the full Kalvion tools');
 const relayHeld: any = await executeTool('message_user', { to: 'Kabir', message: 'Dinner at 9' });
 assert(/held/.test(relayHeld?.result || ''), 'A relayed message waits when their WhatsApp window is closed');

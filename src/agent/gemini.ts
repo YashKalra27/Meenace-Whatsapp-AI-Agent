@@ -7,15 +7,18 @@ import { buildSystemPrompt } from './prompt.js';
 dotenv.config();
 
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
-// The primary model, then lighter ones to fall back to when its free daily quota runs out or it is overloaded
-export const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
+// The primary model, then others to fall back to when its free daily quota runs out or it is overloaded.
+// Lite models first (measured on the server, 30 Nov 2026, real prompt and 47 tools): flash-lite answers in ~1 s and
+// picks the same tools, while the free tier of 3.5/3.6-flash allows only 20 requests a day per model (2-3 per
+// message) and took 23-140 s a call. So flash is the last resort, not the default.
+export const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 export const geminiModels = [
   geminiModel,
-  ...(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.5-flash,gemini-3.5-flash-lite').split(',').map(s => s.trim()).filter(Boolean)
+  ...(process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.1-flash-lite,gemini-3.6-flash').split(',').map(s => s.trim()).filter(Boolean)
 ].filter((m, i, all) => all.indexOf(m) === i);
 // One attempt per model with a time limit: when Google is overloaded the next model answers instead of the
 // SDK retrying for minutes (its default is 5 attempts with delays up to 60 s)
-const ATTEMPT_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 35000;
+const ATTEMPT_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25000;
 const gemini = geminiApiKey
   ? new GoogleGenAI({ apiKey: geminiApiKey, httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } } })
   : null;
@@ -116,10 +119,11 @@ export async function processWithAgent(params: {
 }
 
 // A voice note as text, before anything else sees it: so "CONFIRM 1234" can be said aloud (matched outside the
-// model like a typed one), and the chat history keeps what was said. The lightest models first: it's plain transcription.
+// model like a typed one), and the chat history keeps what was said. The lite (fast) models first: it's plain transcription.
+export const transcriptionOrder = (models: string[]) => [...models.filter(m => /lite/.test(m)), ...models.filter(m => !/lite/.test(m))];
 export async function transcribeAudio(media: { mimeType: string; data: string }): Promise<string | null> {
   if (!gemini) return null;
-  const order = [...geminiModels].reverse();
+  const order = transcriptionOrder(geminiModels);
   for (const model of order) {
     try {
       const r = await gemini.models.generateContent({

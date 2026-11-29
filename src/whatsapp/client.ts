@@ -147,7 +147,8 @@ export class WhatsAppClient {
           'Authorization': `Bearer ${this.token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: messageId })
+        // Blue ticks plus WhatsApp's "typing…" bubble, shown until the reply is sent (at most 25 s)
+        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: messageId, typing_indicator: { type: 'text' } })
       });
     } catch (e) {
       console.warn('Failed to mark message as read:', e);
