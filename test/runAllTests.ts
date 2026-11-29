@@ -17,7 +17,7 @@ const { agentTools, executeTool } = await import('../src/tools/index.js');
 const { kalvionGet } = await import('../src/tools/kalvion.js');
 const { istNow } = await import('../src/tools/core.js');
 const { processWithAgent, NOT_CONFIGURED_REPLY, toWhatsApp } = await import('../src/agent/gemini.js');
-const { handleInboundMessage } = await import('../src/server.js');
+const { handleInboundMessage, app } = await import('../src/server.js');
 const { webhookLogger } = await import('../src/logger/webhookLogger.js');
 const { memoryStore } = await import('../src/memory/store.js');
 const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminders/store.js');
@@ -27,7 +27,6 @@ const { findIpo, freshness } = await import('../src/tools/desk.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
 const { addMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
-const { runStrategyWatch, formatEvent, resetStrategyWatch } = await import('../src/strategyWatch.js');
 const { pickAccount } = await import('../src/tools/brokers.js');
 const { toolsFor } = await import('../src/tools/index.js');
 
@@ -194,27 +193,20 @@ assert(/Airpro GMP 3 → 5/.test(alert) && !/Sub tick/.test(alert), 'New GMP mov
 assert(memoryStore.lastEventId === 9, 'Sent events are not sent again');
 assert(/and 2 more/.test(formatEvents(Array.from({ length: 10 }, (_, i) => ({ kind: 'gmp', title: `t${i}` })))), 'Long alert batches are cut short');
 // -------------------------------------------------------------------------
-console.log('\n📋 Suite 5e: Alpha/Beta Watch');
-resetStrategyWatch();
+console.log('\n📋 Suite 5e: Paper Bots Notify Meenace');
+process.env.NOTIFY_TOKEN = 'nt-test';
+const notifyServer = app.listen(0, '127.0.0.1');
+await new Promise(r => notifyServer.once('listening', r));
+const notifyUrl = `http://127.0.0.1:${(notifyServer.address() as AddressInfo).port}/internal/notify`;
+const post = (body: any, token = 'nt-test') => fetch(notifyUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Notify-Token': token }, body: JSON.stringify(body) });
+assert((await post({ topic: 'strategy', text: 'x' }, 'wrong')).status === 403, 'A wrong notify token is refused');
 windowManager.recordCustomerInbound(OWNER);
-const at = (iso: string) => new Date(iso);
-let watched = await runStrategyWatch(at('2026-11-30T06:05:00Z'));                      // 11:35 IST Monday
-assert(watched.some(m => /Beta · Condor punched in/.test(m)) && watched.some(m => /SELL 25800 CE @ 185.45/.test(m)), 'A fresh entry is announced with its trades', JSON.stringify(watched));
-assert(!watched.some(m => /Finding the ATM/.test(m)), 'Workings (strike selection) are not announced');
-assert(watched.some(m => /Beta · 11:30 update/.test(m) && /\+₹640/.test(m) && /₹660 to go/.test(m)), 'The hourly snapshot shows P&L, target left and legs');
-assert(!watched.some(m => /Alpha/.test(m)), 'A strategy that is not running sends nothing');
-watched = await runStrategyWatch(at('2026-11-30T06:15:00Z'));
-assert(watched.length === 0, 'Nothing is repeated within the hour');
-paper.strategies[1].current.events.push(ev('2026-11-30T12:05', 'roll', 'Roll 1: put side', [{ side: 'BUY', typ: 'PE', k: 25400, px: 90 }, { side: 'SELL', typ: 'PE', k: 25300, px: 70 }]));
-watched = await runStrategyWatch(at('2026-11-30T06:37:00Z'));
-assert(watched.length === 1 && /Roll 1: put side\* at 12:05/.test(watched[0]) && /SELL 25300 PE @ 70.00/.test(watched[0]), 'An adjustment is announced at once with its trades', JSON.stringify(watched));
-paper.strategies[1].current.status = 'closed';
-paper.strategies[1].current.events.push(ev('2026-11-30T12:40', 'exit', 'Target reached'));
-watched = await runStrategyWatch(at('2026-11-30T07:02:00Z'));                         // 12:32 IST: slot 12:30
-assert(watched.some(m => /Target reached/.test(m)) && !watched.some(m => /12:30 update/.test(m)), 'After the target, the exit is announced and the hourly updates stop');
-watched = await runStrategyWatch(at('2026-11-28T06:05:00Z'));                         // Saturday
-assert(watched.length === 0, 'No updates at the weekend');
-assert(/🔧 \*Beta · Roll 2\*/.test(formatEvent('Beta', ev('2026-11-30T13:00', 'roll', 'Roll 2'))), 'Events have an icon and the strategy name');
+webhookLogger.clearLogs();
+const nres: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Roll 1* at 12:05', hold: true })).json();
+assert(nres?.results && Object.values(nres.results).includes('sent'), 'A bot update reaches people with the strategy alert on', JSON.stringify(nres));
+assert(/Beta · Roll 1/.test(webhookLogger.getLogs(5).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), 'It goes out on WhatsApp');
+assert((await post({ topic: 'nonsense', text: 'x' })).status === 400, 'Unknown topics are refused');
+notifyServer.close();
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 5f: Stock Orders Need CONFIRM');

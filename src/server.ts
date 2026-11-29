@@ -12,7 +12,8 @@ import { conversationStore } from './conversation/store.js';
 import { webhookLogger } from './logger/webhookLogger.js';
 import { agentTools } from './tools/index.js';
 import { kalvionConfigured } from './tools/kalvion.js';
-import { memoryStore } from './memory/store.js';
+import { memoryStore, ALERT_KINDS, AlertKind } from './memory/store.js';
+import { deliver } from './delivery.js';
 import { CONFIRM_PATTERN, CANCEL_PATTERN, confirmPending, cancelPending, executedActions } from './actions/pending.js';
 import { extractMedia, isSupported, downloadMedia } from './whatsapp/media.js';
 import { startScheduler } from './scheduler.js';
@@ -22,7 +23,7 @@ import { ToolContext } from './tools/types.js';
 
 dotenv.config();
 
-const app = express();
+export const app = express();
 const server = http.createServer(app);
 
 const PORT = process.env.PORT || 3000;
@@ -337,6 +338,27 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
 
 app.get('/', (_req: Request, res: Response) => {
   res.json({ status: 'online', service: 'Meenace' });
+});
+
+// The paper bots on this server (Kalvion's bots/) post their updates here. Local only: Tailscale Funnel exposes
+// /webhook alone, and the token must match. Sent to everyone with that alert on (held or dropped per WhatsApp's window).
+app.post('/internal/notify', async (req: Request, res: Response) => {
+  const NOTIFY_TOKEN = process.env.NOTIFY_TOKEN || '';
+  const supplied = Buffer.from(String(req.headers['x-notify-token'] || ''));
+  const expected = Buffer.from(NOTIFY_TOKEN);
+  const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+  if (!NOTIFY_TOKEN || !local || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+  const topic = String(req.body?.topic || 'strategy') as AlertKind;
+  const text = String(req.body?.text || '').trim();
+  if (!text || !(ALERT_KINDS as readonly string[]).includes(topic)) return res.status(400).json({ error: 'topic and text required' });
+  const hold = req.body?.hold !== false;
+  const results: Record<string, string> = {};
+  for (const u of allUsers()) {
+    if (memoryStore.alerts(u.phone)[topic]) results[u.name] = await deliver(u.phone, text, { holdIfClosed: hold });
+  }
+  res.json({ ok: true, results });
 });
 
 app.use('/api', requireAdmin);

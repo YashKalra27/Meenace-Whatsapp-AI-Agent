@@ -3,13 +3,11 @@ import { memoryStore, AlertKind } from './memory/store.js';
 import { kalvionRequest } from './tools/kalvion.js';
 import { allUsers } from './users/registry.js';
 import { deliver } from './delivery.js';
-import { runStrategyWatch } from './strategyWatch.js';
 
-// Proactive messages: due reminders (to whoever set them), new IPO desk events (to each person who wants that
-// kind), and the Alpha/Beta watch (strategyWatch.ts). See delivery.ts for WhatsApp's 24-hour rule.
+// Proactive messages: due reminders (to whoever set them) and new IPO desk events (to each person who wants that
+// kind). Alpha/Beta updates come from Kalvion's paper bots through /internal/notify (server.ts). See delivery.ts.
 const REMINDER_EVERY_MS = 30 * 1000;
 const EVENTS_EVERY_MS = 3 * 60 * 1000;
-const STRATEGY_EVERY_MS = 2 * 60 * 1000;
 const MAX_EVENTS_PER_MESSAGE = 8;
 const ICON: Record<string, string> = { gmp: '📈', allotment: '🎯', new: '🆕', tab: '⚠️', subscription: '📊' };
 
@@ -54,8 +52,7 @@ export function startScheduler() {
   const guard = (fn: () => Promise<unknown>, name: string) => () => fn().catch(err => console.warn(`[SCHEDULER] ${name}:`, err.message));
   setInterval(guard(() => runReminders(), 'reminders'), REMINDER_EVERY_MS);
   setInterval(guard(runIpoEvents, 'ipo events'), EVENTS_EVERY_MS);
-  setInterval(guard(() => runStrategyWatch(), 'strategy watch'), STRATEGY_EVERY_MS);
   setTimeout(guard(runIpoEvents, 'ipo events'), 10000);
   const next = reminderStore.nextDue();
-  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min, Alpha/Beta watch every 2 min (next reminder ${next ? formatIst(next.due) : 'none'})`);
+  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min; Alpha/Beta updates come from the paper bots (next reminder ${next ? formatIst(next.due) : 'none'})`);
 }

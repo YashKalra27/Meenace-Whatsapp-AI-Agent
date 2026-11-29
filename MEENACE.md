@@ -4,11 +4,12 @@ Read this before changing Meenace. It explains what Meenace is, how it is wired,
 
 ## 1. What Meenace is
 
-Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side control room of **Kalvion**. Yash sends a WhatsApp message (text, voice note, photo or PDF) to Meenace's business number; Meenace answers with **Gemini**: general chat and questions like any assistant, current information from free web sources, and live Kalvion data and actions through tools. It **remembers Yash's preferences, likes and dislikes** across conversations, sets **reminders**, and pushes **IPO desk alerts**.
+Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side control room of **Kalvion**. Yash sends a WhatsApp message (text, voice note, photo or PDF) to Meenace's business number; Meenace answers with **Gemini**: general chat and questions like any assistant, current information from free web sources, and live Kalvion data and actions through tools. It **remembers each person's preferences, likes and dislikes** across conversations, sets **reminders**, pushes **IPO desk alerts**, and relays the **Alpha/Beta paper bots'** updates.
 
-- **One user.** Meenace talks only to the owner (`OWNER_PHONE`). Messages from any other number are logged as `ignored` and get **no reply at all**. There are no customers, no support desk, no human hand-off.
-- **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, control of the `proto1`-`proto9` trading bots on EC2, and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
-- **Meenace's role in the ecosystem:** the phone-side window into Kalvion: market data, Upstox account, combined portfolio, Alpha/Beta strategies (mock trades and backtest record), banks, the IPO desk (with data freshness on every answer) and system health. Actions: IPO sync now, allotment checks and Upstox re-login run directly; **IPO bids need a typed `CONFIRM <code>`** (section 7). Orders and bots stay read-only.
+- **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Only the owner can relay messages (`message_user`) and manage members. Any other number is logged as `ignored` and gets **no reply at all**.
+- **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, the Alpha and Beta paper bots on the Oracle server (`bots/`, controlled through kalvion-agent, the former EC2 control), and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
+- **Meenace's role in the ecosystem:** the phone-side window into Kalvion: market data, Upstox account, combined portfolio, Alpha/Beta (live paper trades, backtest record), banks, the IPO desk (with data freshness on every answer) and system health. Actions: IPO sync now, allotment checks and Upstox re-login run directly; **IPO bids, stock orders (Upstox and Groww accounts), order cancels and adding members need `CONFIRM <code>`**, typed or spoken (section 7). Option orders stay unavailable.
+- **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on.
 
 History: this repo started as a generic "Claude WhatsApp agent" demo (fictional business, bookings, WhatsApp Flows, human takeover, a React dashboard). All of that was removed on 2026-11-11. If you find old references, they are stale.
 
@@ -27,6 +28,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
                                       tools/ ── kalvion_* ──► Kalvion http://127.0.0.1:8001/api/* (same server)
                                                      │  memory_*, reminder_*, news/wikipedia/read_web_page
                                       scheduler ── reminders (30 s), IPO events → alerts (3 min)
+                       Kalvion paper bots ── POST /internal/notify ──► people with the strategy alert
                                                      ▼
                                    reply ──► Meta Graph API /messages ──► Yash
 ```
@@ -40,7 +42,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 
 | Path | Role |
 |---|---|
-| `src/server.ts` | Webhook (Meta verification + inbound), owner gate, `/new` and `/help`, admin API |
+| `src/server.ts` | Webhook (Meta verification + inbound), user gate, commands (`/new`, `/help`, `/memory`, `/reminders`, `CONFIRM`, `CANCEL`), voice transcription first, `/internal/notify` for the bots, admin API |
 | `src/agent/prompt.ts` | **Meenace's persona and rules** (the system prompt). Edit this to change behaviour |
 | `src/agent/gemini.ts` | Gemini tool-calling loop, quota/error replies |
 | `src/tools/types.ts` | `AgentTool` interface: `declaration` (what Gemini sees) + `run(args)` |
@@ -48,17 +50,20 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/tools/core.ts` | `get_current_time_ist` and the IST/NSE-session helper `istNow()` |
 | `src/tools/kalvion.ts` | Kalvion HTTP client (`kalvionGet` truncating, `kalvionRequest` full/POST) and market/account/bot tools |
 | `src/tools/desk.ts` | IPO desk (overview with freshness, detail, listed, bids, allotments, events, sync, allotment check, bid prepare), portfolio, strategies, banks, system status, Upstox re-login |
-| `src/tools/memory.ts` / `src/memory/store.ts` | Long-term memory of the owner, alert settings, messages held while the 24 h window was closed |
-| `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders (one-off, daily, weekdays, weekly; IST) |
+| `src/tools/memory.ts` / `src/memory/store.ts` | Long-term memory per person, alert settings, messages held while the 24 h window was closed |
+| `src/users/registry.ts` / `src/tools/users.ts` | Owner + members; owner-only `users_list`, `message_user`, `user_add_prepare`, `user_remove_prepare` |
+| `src/tools/brokers.ts` | `stock_order_accounts`, `stock_order_prepare`, `stock_order_cancel_prepare` (Kalvion `/api/brokers/orders*`) |
+| `src/delivery.ts` | Sends inside WhatsApp's 24 h window, else holds (or drops stale snapshots) |
+| `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders per person (one-off, daily, weekdays, weekly; IST), said back as today/tomorrow, with a record of what was sent |
 | `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses) |
-| `src/actions/pending.ts` | `CONFIRM <code>` flow for actions that commit money |
-| `src/scheduler.ts` | Sends due reminders and new IPO events; holds them when the window is closed |
-| `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini |
+| `src/actions/pending.ts` | `CONFIRM <code>` flow (per person, 5 minutes) for bids, orders, cancels and members |
+| `src/scheduler.ts` | Sends due reminders (to whoever set them) and new IPO events (per person's alert settings) |
+| `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini; voice notes are transcribed first so commands can be spoken |
 | `src/conversation/store.ts` | Per-phone chat history (last 50 kept, last 20 sent to Gemini) |
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendTemplate`, `markAsRead` |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 71 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 101 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -79,6 +84,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `KALVION_URL` | for Kalvion | Kalvion's base URL. On the Oracle server it is set by the compose file to `http://127.0.0.1:8001` |
 | `KALVION_API_TOKEN` | for Kalvion | Must equal `KALVION_API_TOKEN` in Kalvion's `.env` |
 | `DATA_DIR` | no | Where JSON state lives. Default `./data` |
+| `NOTIFY_TOKEN` | for the bots | Shared with Kalvion's `MEENACE_NOTIFY_TOKEN`; guards `POST /internal/notify` |
 
 Never commit real values. `.env` is git-ignored; `.env.example` lists every variable.
 
@@ -114,9 +120,9 @@ If you change a Kalvion route, update the matching tool here and this table.
 
 These are product decisions, not style. Keep them unless Yash explicitly changes them.
 
-1. **Owner only.** Never reply to, or reveal anything to, a number other than `OWNER_PHONE`.
+1. **Known people only.** Never reply to, or reveal anything to, a number that isn't the owner or a member, and never pass one person's memories, reminders or chats to another.
 2. **Real data only.** Every figure in a reply comes from a tool result in that turn. No estimates, no recalled prices. (Kalvion itself has the same rule: real Upstox data only.)
-3. **Money needs CONFIRM.** IPO bids go through `kalvion_ipo_apply_prepare` and run only on the owner's `CONFIRM <code>` (2 minutes, once, matched outside the model). Meenace must not place, modify or cancel stock/option orders, start/stop bots, edit configs or upload code. See section 7 before adding any of that.
+3. **Money and access need CONFIRM.** IPO bids, stock orders, order cancels and adding/removing members run only on `CONFIRM <code>` from the same person (5 minutes, once, matched outside the model; a transcribed voice note counts). Kalvion also refuses stock orders unless `KALVION_ORDERS=1`, and brokers accept API orders only from the server's registered static IP (SEBI, 1 Apr 2026). Never option orders, configs or code.
 7. **Memory without secrets.** `memory_save` refuses passwords, OTPs, PINs, PAN, Aadhaar, card and account numbers.
 4. **WhatsApp style.** Short, `*bold*` for key figures, bullets, no tables or headings, ₹ with Indian digit grouping, IST times.
 5. **Honest about being an AI** (Gemini) when asked.
@@ -146,7 +152,7 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 
 - Business **"Yash Kalra"** (verified). App **"Meenace"** (development mode, not published). WhatsApp account "Meenace" with one registered number, subscribed to the app. Look up IDs with the WhatsApp Business Tools MCP rather than hard-coding them.
 - Webhook: `https://kalvion.<tailnet>.ts.net/webhook` (Tailscale Funnel to the Oracle server, set 2026-11-28 through the app's `/subscriptions` API), verify token = `WHATSAPP_VERIFY_TOKEN`, app secret set so signatures are checked.
-- **Not done (Yash's choice, 2026-11-11):** publishing the app and adding a payment method. Messages work today without them; if inbound events stop or replies are "sent" but never arrive, these are the first suspects.
+- **Not done (Yash's choice, 2026-11-11):** publishing the app and adding a payment method. Who gets answers is decided by Meenace's own list (owner + `users.json`); whether Meta delivers a new member's first messages to an unpublished app is not yet confirmed: check `GET /api/logs` when a member first writes (an `ignored` or `message` entry means it arrived). Messages work today without them; if inbound events stop or replies are "sent" but never arrive, these are the first suspects.
 - **WhatsApp Business Tools MCP** (`https://mcp.facebook.com/whatsapp_business_tools`, server name `whatsapp_business_tools`, user scope in Claude Code) can list numbers, check onboarding status (`whatsapp_biz_onboarding_status`), manage templates and send messages. Its rules: call `whatsapp_biz_businesses` first and let the user pick; confirm before any write. Claude Code's auto-mode classifier has blocked `whatsapp_biz_configure_webhooks` and `whatsapp_biz_publish_app` before; ask Yash to do those in the dashboard or allow them.
 
 ## 9. Gemini limits
@@ -162,7 +168,7 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 
 ```bash
 npm install
-npm test            # 71 checks, temp DATA_DIR, no network except a local fake Kalvion
+npm test            # 101 checks, temp DATA_DIR, no network except a local fake Kalvion
 npm run typecheck
 npm start           # needs .env; SIMULATION_MODE=true logs instead of sending
 ```
@@ -174,10 +180,10 @@ Admin API (needs `ADMIN_TOKEN`; reachable only on the server): `curl -H "Authori
 | `GET /api/status` | Config health: WhatsApp live/simulated, owner set, Gemini key, Kalvion connected, tool list |
 | `GET /api/logs?limit=50` | What came in, what went out, tools used, errors. First stop for any "it didn't reply" |
 | `GET /api/conversations` | Stored history |
-| `GET /api/memory` | Memories, alert settings, reminders, executed actions |
+| `GET /api/memory` | Per person: memories, alert settings, reminders and recent sends; executed actions |
 | `POST /api/agent {"text": "..."}` | Run the agent and get the reply **without** sending a WhatsApp message (costs Gemini quota) |
 
-WhatsApp commands from the owner: `/new` (forget the conversation; memories stay), `/memory`, `/reminders`, `/help`, `CONFIRM <code>`, `CANCEL`.
+WhatsApp commands (anyone allowed): `/new` (forget the conversation; memories stay), `/memory`, `/reminders`, `/help`, `CONFIRM <code>`, `CANCEL`.
 
 **Debugging "no reply":** `GET /api/logs`. No inbound entry → Meta isn't delivering (webhook URL/verify token, account subscription, app unpublished). `ignored` → sender isn't `OWNER_PHONE`. Inbound with an error reply → Gemini (quota/key). Outbound 4xx → Meta token or 24-hour window.
 
