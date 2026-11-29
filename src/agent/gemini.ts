@@ -18,7 +18,10 @@ export const geminiModels = [
 ].filter((m, i, all) => all.indexOf(m) === i);
 // One attempt per model with a time limit: when Google is overloaded the next model answers instead of the
 // SDK retrying for minutes (its default is 5 attempts with delays up to 60 s)
-const ATTEMPT_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 25000;
+const ATTEMPT_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 40000;
+// Lite models normally answer in 1-4 s; one that hangs is dropped after 12 s so the next model gets its turn
+const LITE_TIMEOUT_MS = Number(process.env.GEMINI_LITE_TIMEOUT_MS) || 12000;
+const timeoutFor = (model: string) => (/lite/.test(model) ? Math.min(LITE_TIMEOUT_MS, ATTEMPT_TIMEOUT_MS) : ATTEMPT_TIMEOUT_MS);
 const gemini = geminiApiKey
   ? new GoogleGenAI({ apiKey: geminiApiKey, httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } } })
   : null;
@@ -76,7 +79,8 @@ export async function processWithAgent(params: {
   const generate = async () => {
     for (;;) {
       try {
-        return await gemini.models.generateContent({ model: geminiModels[modelIndex], contents, config });
+        const model = geminiModels[modelIndex];
+        return await gemini.models.generateContent({ model, contents, config: { ...config, httpOptions: { timeout: timeoutFor(model) } } });
       } catch (err: any) {
         if (!retryable(err) || modelIndex >= geminiModels.length - 1) throw err;
         console.warn(`[GEMINI] ${geminiModels[modelIndex]} unavailable (${err.status ?? err.name}), trying ${geminiModels[modelIndex + 1]}`);
@@ -132,7 +136,7 @@ export async function transcribeAudio(media: { mimeType: string; data: string })
           { inlineData: { mimeType: media.mimeType, data: media.data } },
           { text: 'Transcribe this voice note exactly as spoken, in its own language and script (Hindi in Devanagari, English or Hinglish in Latin letters). Write every number as digits (e.g. "confirm 7 6 4 9" or "confirm seven six four nine" becomes "confirm 7649"). Output only the transcript.' }
         ] }],
-        config: { maxOutputTokens: 1024 }
+        config: { maxOutputTokens: 1024, httpOptions: { timeout: timeoutFor(model) } }
       });
       const text = r.text?.trim();
       if (text) return text;
