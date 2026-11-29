@@ -412,6 +412,40 @@ export const deskTools: AgentTool[] = [
   },
   {
     declaration: {
+      name: 'kalvion_credit_cards',
+      description: "The owner's credit cards (SBI Cashback, Scapia Axis Bank, slice) from their e-statements: each card's latest total due, minimum due, due date and days left, limit used, and whether a statement is waiting for its PDF password. Pass card and/or search (merchant words) or month (YYYY-MM) to also get that card's transactions.",
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          card: { type: 'string', enum: ['sbi', 'scapia', 'slice'] },
+          search: { type: 'string' },
+          month: { type: 'string', description: 'YYYY-MM' }
+        }
+      }
+    },
+    run: async args => {
+      const r = await kalvionRequest('GET', '/api/banks/cards');
+      if (!r.ok) return fail(r);
+      const out: any = {
+        total_due_across_cards: r.data.total_due,
+        note: 'Dues are from each card\'s latest statement; a payment made since then only shows on the next statement.',
+        cards: (r.data.cards || []).map((c: any) => ({
+          card: c.card, name: c.name, statements_waiting_for_password: c.locked || undefined,
+          latest: c.latest ? { ending: c.latest.last4, period: `${c.latest.period_from} to ${c.latest.period_to}`, total_due: c.latest.total_due,
+            min_due: c.latest.min_due, due_date: c.latest.due_date, days_left: c.days_to_due, spent: c.latest.spends,
+            repaid_or_refunded: c.latest.credits, credit_limit: c.latest.credit_limit, available: c.latest.available_limit,
+            totals_check: c.latest.verified ? 'rows add up' : 'rows do not add up, treat with care' } : null
+        }))
+      };
+      if (args.card || args.search || args.month) {
+        const t = await kalvionRequest('GET', '/api/banks/cards/transactions', { query: { card: args.card, q: args.search, month: args.month, limit: 60 } });
+        if (t.ok) out.transactions = (t.data || []).map((x: any) => ({ day: x.day, card: x.card, description: x.description, amount: x.amount, kind: x.category }));
+      }
+      return out;
+    }
+  },
+  {
+    declaration: {
       name: 'kalvion_bank_transactions',
       description: 'Bank transactions from the e-statements, newest first. Filter by month (YYYY-MM), words in the description (a person, merchant, UPI), or bank id.',
       parametersJsonSchema: {
