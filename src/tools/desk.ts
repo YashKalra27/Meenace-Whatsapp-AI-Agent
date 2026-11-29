@@ -7,6 +7,21 @@ import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
 // signed-in IPO Premium browser is feeding Kalvion.
 
 const IST = 'Asia/Kolkata';
+// One plain sentence per strategy, so no model has to work out from the raw cycles when the next entry is (a
+// waiting cycle carries only its entry day; its time is the strategy's usual one, which the following cycle shows).
+const DAY = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
+export function nextStep(s: any): string {
+  const c = s.current, n = s.next;
+  const time = (t?: string) => (t || '').slice(11, 16);
+  if (c?.status === 'waiting') {
+    const at = c.entry_t ? time(c.entry_t) : time(n?.entry_t);
+    return `Waiting: enters on ${DAY(c.entry_day)}${at ? ` at ${at}` : ''} (IST) for the ${c.expiry} expiry.`;
+  }
+  if (c?.status === 'open') return `In a trade since ${c.entry_t} for the ${c.expiry} expiry; it exits on its target or rules.`;
+  const after = n?.entry_t ? ` Next entry: ${DAY(n.entry_t.slice(0, 10))} at ${time(n.entry_t)} (IST) for the ${n.expiry} expiry.` : '';
+  return c ? `This week's cycle (${c.expiry} expiry) is ${c.status}.${after}` : `No cycle this week.${after}`;
+}
+
 export function istStamp(epochSeconds: number | null | undefined): string | null {
   if (!epochSeconds) return null;
   return new Intl.DateTimeFormat('en-IN', {
@@ -362,7 +377,7 @@ export const deskTools: AgentTool[] = [
       return {
         prices_through: r.data.data_through,
         market_open: r.data.market_open,
-        strategies: r.data.strategies.map((s: any) => ({ strategy: s.strategy, this_week: pos(s.current), last_cycle: s.current ? undefined : pos(s.previous), next_entry: s.next?.entry_t, next_expiry: s.next?.expiry })),
+        strategies: r.data.strategies.map((s: any) => ({ strategy: s.strategy, what_happens_next: nextStep(s), this_week: pos(s.current), last_cycle: s.current ? undefined : pos(s.previous), following_cycle: s.next && { entry: s.next.entry_t, expiry: s.next.expiry } })),
         note: 'Mock trades, not real orders.'
       };
     }

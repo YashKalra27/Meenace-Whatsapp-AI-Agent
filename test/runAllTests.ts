@@ -23,7 +23,8 @@ const { memoryStore } = await import('../src/memory/store.js');
 const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminders/store.js');
 const { preparePending, confirmPending } = await import('../src/actions/pending.js');
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
-const { findIpo, freshness } = await import('../src/tools/desk.js');
+const { findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
+const { transcriptionOrder } = await import('../src/agent/gemini.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
 const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
@@ -163,6 +164,11 @@ const synced: any = await executeTool('kalvion_ipo_sync_now', {});
 assert(synced?.asked === true && seen.some(x => x.url === '/api/ipo/sync' && x.method === 'POST'), 'Sync now POSTs to Kalvion');
 
 // -------------------------------------------------------------------------
+console.log('\n📋 Suite 5b2: Strategy Next Step and Model Order');
+assert(/Monday, 30 November at 11:30 \(IST\) for the 2026-12-08 expiry/.test(nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } })), 'A waiting cycle names its own entry day, not the following cycle', nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } }));
+assert(/closed\. Next entry: Thursday, 3 December at 09:30/.test(nextStep({ current: { status: 'closed', expiry: '2026-12-01' }, next: { entry_t: '2026-12-03 09:30', expiry: '2026-12-08' } })), 'A closed cycle points at the next entry');
+assert(transcriptionOrder(['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']).join() === 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash', 'Voice notes go to the fast lite models first');
+
 console.log('\n📋 Suite 5c: IPO Bids Need CONFIRM');
 const prep: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
 assert(prep?.needs_confirmation === true && /^\d{4}$/.test(prep.code), 'Preparing a bid returns a 4-digit code');
