@@ -197,7 +197,7 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
       { id: 1, name: 'Alpha Foods Ltd', segment: 'mainboard', status: 'open', open: '2026-11-27', close: '2026-12-01', listing: '2026-12-04', lot_size: 78, gmp_then: 67, gmp_now: 72, change: 5, profit_per_lot: 5616,
         retail: { category: 'Retail', allottable: 24215, applied: 136715, chance_pct: 17.7, one_in: 5.6 } },
       { id: 2, name: 'Beta Tools Ltd', segment: 'sme', status: 'upcoming', open: '2026-12-03', close: '2026-12-05', lot_size: 1200, gmp_then: 3, gmp_now: 3, change: 0, profit_per_lot: 3600 },
-      { id: 3, name: 'Gamma Pharma Ltd', segment: 'mainboard', status: 'upcoming', gmp_then: null, gmp_now: null, change: null, profit_per_lot: null },
+      { id: 3, name: 'Gamma Pharma Ltd (MAINBOARD)', segment: 'mainboard', status: 'upcoming', gmp_then: null, gmp_now: null, change: null, profit_per_lot: null },
     ],
     today: { opening: [{ name: 'Delta Retail Ltd', segment: 'mainboard', status: 'open' }], closing: [{ name: 'Alpha Foods Ltd', segment: 'mainboard', status: 'open' }],
              allotment: [{ name: 'Epsilon SME Ltd', segment: 'sme', status: 'closed' }], listing: [] },

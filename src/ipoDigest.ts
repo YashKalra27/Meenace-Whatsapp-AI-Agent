@@ -24,7 +24,7 @@ const IST_MS = 19_800_000;
 const LAST_SEND_HOUR = 9;
 
 const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-const short = (name: string) => name.replace(/\s*\((?:india|mainboard)\)\s*/gi, ' ').replace(/\s+(?:private\s+)?(?:limited|ltd\.?)$/i, '').replace(/\s+/g, ' ').trim();
+const short = (name: string) => name.replace(/\s*\((?:india|mainboard|sme)\)\s*/gi, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(?:private\s+)?(?:limited|ltd\.?)$/i, '');
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 const seg = (s: string) => (s === 'sme' ? 'SME' : s === 'mainboard' ? 'Mainboard' : s);
 
