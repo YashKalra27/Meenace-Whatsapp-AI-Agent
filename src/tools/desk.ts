@@ -1,6 +1,8 @@
 import { AgentTool } from './types.js';
 import { kalvionRequest } from './kalvion.js';
 import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
+import { fetchDigest, formatDigest } from '../ipoDigest.js';
+import { memoryStore } from '../memory/store.js';
 
 // Kalvion's IPO desk, portfolio, strategies, banks and health, summarised for WhatsApp (Kalvion's raw replies
 // are tens of kilobytes). Every IPO answer carries how fresh the data is, because it only moves while the
@@ -408,6 +410,18 @@ export const deskTools: AgentTool[] = [
     run: async () => {
       const r = await kalvionRequest('GET', '/api/banks/overview');
       return r.ok ? r.data : fail(r);
+    }
+  },
+  {
+    declaration: {
+      name: 'ipo_daily_digest',
+      description: "The IPO digest that is also sent at 00:00 IST: each IPO not yet listed with its GMP 24 hours ago vs now, profit per lot, retail allotment odds for open IPOs, and what opens, closes, allots and lists today, filtered to this person's IPO segment. Use when they ask for the IPO digest, today's IPO summary or GMP changes since yesterday; send the text back as it is.",
+      parametersJsonSchema: noParams
+    },
+    run: async (_args, ctx) => {
+      const d = await fetchDigest(Math.floor(Date.now() / 1000));
+      if (!d) return { error: 'Kalvion did not answer.' };
+      return { text: formatDigest(d, memoryStore.ipoSegment(ctx.phone)) ?? 'No IPOs on the desk right now.', note: 'GMP change is over the 24 hours up to now.' };
     }
   },
   {

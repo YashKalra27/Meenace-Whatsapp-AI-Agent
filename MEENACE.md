@@ -4,7 +4,7 @@ Read this before changing Meenace. It explains what Meenace is, how it is wired,
 
 ## 1. What Meenace is
 
-Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side control room of **Kalvion**. Yash sends a WhatsApp message (text, voice note, photo or PDF) to Meenace's business number; Meenace answers with **Gemini**: general chat and questions like any assistant, current information from free web sources, and live Kalvion data and actions through tools. It **remembers each person's preferences, likes and dislikes** across conversations, sets **reminders**, pushes **IPO desk alerts**, and relays the **Alpha/Beta paper bots'** updates.
+Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side control room of **Kalvion**. Yash sends a WhatsApp message (text, voice note, photo or PDF) to Meenace's business number; Meenace answers with **Gemini**: general chat and questions like any assistant, current information from free web sources, and live Kalvion data and actions through tools. It **remembers each person's preferences, likes and dislikes** across conversations, sets **reminders**, pushes **IPO desk alerts** (single GMP moves are off by default; a **daily IPO digest** goes out at 00:00 IST instead), and relays the **Alpha/Beta paper bots'** updates.
 
 - **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Messages can be passed with `message_user`: the owner to anyone, a member to the owner only. Only the owner manages members. Any other number is logged as `ignored` and gets **no reply at all**.
 - **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, the Alpha and Beta paper bots on the Oracle server (`bots/`, controlled through kalvion-agent, the former EC2 control), and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
@@ -58,6 +58,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses) |
 | `src/actions/pending.ts` | `CONFIRM <code>` flow (per person, 5 minutes) for bids, orders, cancels and members |
 | `src/scheduler.ts` | Sends due reminders (to whoever set them) and new IPO events (per person's alert settings) |
+| `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`): GMP 24 h ago vs now, profit per lot, retail odds (application-wise), the day's opens/closes/allotments/listings; per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
 | `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini; voice notes are transcribed first so commands can be spoken |
 | `src/conversation/store.ts` | Per-phone chat history (last 50 kept, last 20 sent to Gemini) |
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendTemplate`, `markAsRead` |
@@ -111,6 +112,8 @@ Kalvion's own rule applies: *bind to 127.0.0.1 unless `KALVION_API_TOKEN` is set
 | `kalvion_bots` | `/api/remote/{host}/bots` (proxied to kalvion-agent `GET /v1/bots`) |
 | `kalvion_backtest_jobs` | `/api/jobs?limit=` |
 | `kalvion_ipo_list` / `_applications` / `_allotments` | `/api/ipo/list`, `/applications`, `/allotments` |
+| `ipo_daily_digest`, the 00:00 digest | `/api/ipo/digest?at=<epoch>` |
+| `kalvion_credit_cards` | `/api/banks/cards`, `/api/banks/cards/transactions` |
 
 Other Kalvion endpoints worth knowing for new tools: `/api/market/candles?key&interval&days`, `/api/options/expiries`, `/api/options/contracts?expiry=`, `/api/builder/chain`, `/api/market/live-chain`, `POST /api/backtests`, `POST /api/sweeps`, `/api/jobs/{id}`, `/api/ipo/sauda`. The EC2 agent (via `/api/remote/{host}/…` → `/v1/…`): `bots/{name}`, `bots/{name}/logs`, `bots/{name}/config`, `bots/{name}/tradebook`, `audit`, and the **mutating** `bots/{name}/{start|stop|restart}`, `kill-switch`, `bots/{name}/config` (PUT), `bots/{name}/code` (PUT), `bots/{name}/rollback`, `token/refresh`, `git/pull`.
 

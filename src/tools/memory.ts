@@ -1,5 +1,5 @@
 import { AgentTool } from './types.js';
-import { memoryStore, MEMORY_KINDS, MemoryKind, ALERT_KINDS, AlertKind } from '../memory/store.js';
+import { memoryStore, MEMORY_KINDS, MemoryKind, ALERT_KINDS, AlertKind, IPO_SEGMENTS, IpoSegment } from '../memory/store.js';
 
 // What Meenace keeps about the person you are talking to between conversations. Never for secrets (passwords, OTPs, PAN, card numbers).
 const SECRET = /\b(otp|password|passcode|pin|cvv|pan\b|aadhaar|card number)\b|\b[A-Z]{5}[0-9]{4}[A-Z]\b|\b\d{12,19}\b/i;
@@ -55,12 +55,13 @@ export const memoryTools: AgentTool[] = [
     declaration: {
       name: 'alerts_settings',
       description:
-        'Show or change what Meenace pushes to this person on WhatsApp: strategy (hourly Alpha/Beta updates 09:30-15:30 on trading days while a strategy runs, plus every entry, adjustment and exit as it happens), gmp (IPO grey-market premium moves), allotment (allotment results), new (new IPOs), tab (the IPO Premium browser stopped feeding Kalvion), subscription (subscription updates, noisy). Call with no arguments to show the current settings.',
+        'Show or change what Meenace pushes to this person on WhatsApp: ipo_digest (one IPO message at 00:00 IST: each IPO\'s GMP 24 hours ago vs now, profit per lot, retail allotment odds for open ones, and what opens, closes, allots and lists that day), strategy (hourly Alpha/Beta updates 09:30-15:30 on trading days while a strategy runs, plus every entry, adjustment and exit as it happens), gmp (every single GMP move as it happens; noisy, the digest replaces it), allotment (allotment results), new (new IPOs), tab (the IPO Premium browser stopped feeding Kalvion), subscription (subscription updates, noisy). ipo_segment chooses which IPOs their IPO messages cover: all, mainboard or sme. Call with no arguments to show the current settings.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
           kind: { type: 'string', enum: [...ALERT_KINDS] },
-          on: { type: 'boolean' }
+          on: { type: 'boolean' },
+          ipo_segment: { type: 'string', enum: [...IPO_SEGMENTS] }
         }
       }
     },
@@ -68,7 +69,10 @@ export const memoryTools: AgentTool[] = [
       if (args.kind && typeof args.on === 'boolean' && (ALERT_KINDS as readonly string[]).includes(args.kind)) {
         memoryStore.setAlert(ctx.phone, args.kind as AlertKind, args.on);
       }
-      return { alerts: memoryStore.alerts(ctx.phone), note: 'Alerts are sent only while WhatsApp allows it (within 24 h of this person\'s last message); otherwise they wait for the next message.' };
+      if (args.ipo_segment && (IPO_SEGMENTS as readonly string[]).includes(args.ipo_segment)) {
+        memoryStore.setIpoSegment(ctx.phone, args.ipo_segment as IpoSegment);
+      }
+      return { alerts: memoryStore.alerts(ctx.phone), ipo_segment: memoryStore.ipoSegment(ctx.phone), note: 'Alerts are sent only while WhatsApp allows it (within 24 h of this person\'s last message); otherwise they wait for the next message.' };
     }
   }
 ];

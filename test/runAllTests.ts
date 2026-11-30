@@ -25,6 +25,7 @@ const { preparePending, confirmPending } = await import('../src/actions/pending.
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
 const { findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
 const { transcriptionOrder, hedged } = await import('../src/agent/gemini.js');
+const { formatDigest, istMidnight } = await import('../src/ipoDigest.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
 const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
@@ -188,6 +189,32 @@ assert(/closed\. Next entry: Thursday, 3 December at 09:30/.test(nextStep({ curr
 }
 assert(transcriptionOrder(['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']).join() === 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash', 'Voice notes go to the fast lite models first');
 
+console.log('\n📋 Suite 5b3: Daily IPO Digest');
+{
+  const d: any = {
+    day: '2026-12-01', at: 0,
+    ipos: [
+      { id: 1, name: 'Alpha Foods Ltd', segment: 'mainboard', status: 'open', open: '2026-11-27', close: '2026-12-01', listing: '2026-12-04', lot_size: 78, gmp_then: 67, gmp_now: 72, change: 5, profit_per_lot: 5616,
+        retail: { category: 'Retail', allottable: 24215, applied: 136715, chance_pct: 17.7, one_in: 5.6 } },
+      { id: 2, name: 'Beta Tools Ltd', segment: 'sme', status: 'upcoming', open: '2026-12-03', close: '2026-12-05', lot_size: 1200, gmp_then: 3, gmp_now: 3, change: 0, profit_per_lot: 3600 },
+      { id: 3, name: 'Gamma Pharma Ltd', segment: 'mainboard', status: 'upcoming', gmp_then: null, gmp_now: null, change: null, profit_per_lot: null },
+    ],
+    today: { opening: [{ name: 'Delta Retail Ltd', segment: 'mainboard', status: 'open' }], closing: [{ name: 'Alpha Foods Ltd', segment: 'mainboard', status: 'open' }],
+             allotment: [{ name: 'Epsilon SME Ltd', segment: 'sme', status: 'closed' }], listing: [] },
+  };
+  const all = formatDigest(d, 'all')!;
+  assert(/₹67 → \*₹72\* \(▲ ₹5\)/.test(all) && /₹5,616 per lot of 78/.test(all), 'The digest shows the GMP move and profit per lot', all);
+  assert(/retail chance \*17\.7%\* \(1 in 5\.6, 1,36,715 applications for 24,215 lots\)/.test(all), 'Open IPOs carry the retail odds from application-wise figures');
+  assert(/🔔 Opens: Delta Retail \(Mainboard\)/.test(all) && /🎯 Allotment out: Epsilon SME \(SME\)/.test(all) && /⏳ Closes: Alpha Foods/.test(all), "The day's opens, closes and allotments are listed");
+  assert(/Beta Tools\* \(SME\)/.test(all) && /unchanged/.test(all) && /No GMP yet: Gamma Pharma/.test(all), 'Unchanged and unquoted GMPs are said plainly');
+  const main = formatDigest(d, 'mainboard')!;
+  assert(/Mainboard only/.test(main) && !/Beta Tools|Epsilon/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
+  assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
+  const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
+  assert(m.day === '2026-12-01' && m.hour === 0 && m.at === Date.UTC(2026, 10, 30, 18, 30) / 1000, 'The digest day and 00:00 IST are computed in IST');
+  assert(memoryStore.ipoSegment('919800000099') === 'all', 'New people get every segment');
+}
+
 console.log('\n📋 Suite 5c: IPO Bids Need CONFIRM');
 const prep: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
 assert(prep?.needs_confirmation === true && /^\d{4}$/.test(prep.code), 'Preparing a bid returns a 4-digit code');
@@ -210,12 +237,12 @@ assert(/expired/.test(await confirmPending(OWNER, late.code)), 'An expired code 
 console.log('\n📋 Suite 5d: IPO Alerts');
 await runIpoEvents();
 assert(memoryStore.lastEventId === 7, 'The first run starts from the latest event (no replay of history)');
-events = [{ id: 9, at: nowS, kind: 'subscription', title: 'Sub tick', body: '' }, { id: 8, at: nowS, kind: 'gmp', title: 'Airpro GMP 3 → 5', body: 'Up 2' }, ...events];
+events = [{ id: 10, at: nowS, kind: 'allotment', title: 'Airpro allotment out', body: '' }, { id: 9, at: nowS, kind: 'subscription', title: 'Sub tick', body: '' }, { id: 8, at: nowS, kind: 'gmp', title: 'Airpro GMP 3 → 5', body: 'Up 2' }, ...events];
 webhookLogger.clearLogs();
 await runIpoEvents();
 const alert = webhookLogger.getLogs(10).find(l => l.direction === 'outbound')?.payload?.text?.body || '';
-assert(/Airpro GMP 3 → 5/.test(alert) && !/Sub tick/.test(alert), 'New GMP moves are sent; subscription ticks are off by default', alert);
-assert(memoryStore.lastEventId === 9, 'Sent events are not sent again');
+assert(/Airpro allotment out/.test(alert) && !/Sub tick/.test(alert) && !/Airpro GMP 3 → 5/.test(alert), 'Allotments go out at once; single GMP moves wait for the 00:00 digest; subscription ticks are off', alert);
+assert(memoryStore.lastEventId === 10, 'Sent events are not sent again');
 assert(/and 2 more/.test(formatEvents(Array.from({ length: 10 }, (_, i) => ({ kind: 'gmp', title: `t${i}` })))), 'Long alert batches are cut short');
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 5e: Paper Bots Notify Meenace');

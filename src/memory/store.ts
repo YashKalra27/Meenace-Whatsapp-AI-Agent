@@ -20,17 +20,23 @@ export interface Memory {
   created: number;
 }
 
-// What is pushed to WhatsApp. IPO subscription ticks are noisy, so they start off; the strategy updates (hourly
-// Alpha/Beta snapshots plus every adjustment) start on for the owner only.
-export const ALERT_KINDS = ['gmp', 'allotment', 'new', 'tab', 'subscription', 'strategy'] as const;
+// What is pushed to WhatsApp. IPO subscription ticks are noisy, so they start off; GMP moves come once a day in the
+// 00:00 IST IPO digest (ipo_digest) rather than one by one (gmp); the strategy updates (hourly Alpha/Beta snapshots
+// plus every adjustment) start on for the owner only.
+export const ALERT_KINDS = ['ipo_digest', 'gmp', 'allotment', 'new', 'tab', 'subscription', 'strategy'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
-export const OWNER_ALERTS: Record<AlertKind, boolean> = { gmp: true, allotment: true, new: true, tab: true, subscription: false, strategy: true };
-export const MEMBER_ALERTS: Record<AlertKind, boolean> = { gmp: false, allotment: false, new: false, tab: false, subscription: false, strategy: false };
+export const OWNER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: true, gmp: false, allotment: true, new: true, tab: true, subscription: false, strategy: true };
+export const MEMBER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: false, gmp: false, allotment: false, new: false, tab: false, subscription: false, strategy: false };
+/** Which IPOs a person's IPO messages cover. */
+export const IPO_SEGMENTS = ['all', 'mainboard', 'sme'] as const;
+export type IpoSegment = (typeof IPO_SEGMENTS)[number];
 
 interface Profile {
   memories: Memory[];
   alerts: Record<AlertKind, boolean>;
   missed: Array<{ at: number; text: string }>;
+  ipoSegment?: IpoSegment;
+  digestSent?: string;          // IST day (YYYY-MM-DD) of the last IPO digest sent
 }
 
 interface MemoryState {
@@ -123,6 +129,24 @@ export class MemoryStore {
 
   public setAlert(phone: string, kind: AlertKind, on: boolean) {
     this.profile(phone).alerts[kind] = on;
+    this.save();
+  }
+
+  public ipoSegment(phone: string): IpoSegment {
+    return this.profile(phone).ipoSegment ?? 'all';
+  }
+
+  public setIpoSegment(phone: string, segment: IpoSegment) {
+    this.profile(phone).ipoSegment = segment;
+    this.save();
+  }
+
+  public digestSent(phone: string): string | undefined {
+    return this.profile(phone).digestSent;
+  }
+
+  public markDigestSent(phone: string, day: string) {
+    this.profile(phone).digestSent = day;
     this.save();
   }
 

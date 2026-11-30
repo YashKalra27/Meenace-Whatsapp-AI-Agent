@@ -1,0 +1,91 @@
+import { kalvionRequest } from './tools/kalvion.js';
+import { memoryStore, IpoSegment } from './memory/store.js';
+import { allUsers } from './users/registry.js';
+import { deliver } from './delivery.js';
+
+// The once-a-day IPO message (alert `ipo_digest`), sent at 00:00 IST: each IPO not yet listed with its GMP 24 hours ago
+// and now, the profit per lot at today's GMP, the retail odds for open ones (application-wise figures), and what opens,
+// closes, allots and lists on the new day. Each person sees the IPOs of their segment (Yash: mainboard only).
+// Data: Kalvion GET /api/ipo/digest?at=<epoch> (backend/kalvion/ipo/service.py, daily_digest).
+
+export interface DigestIpo {
+  id: number; name: string; segment: string; status: string; open?: string; close?: string; allotment_day?: string;
+  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null;
+  change: number | null; profit_per_lot: number | null; gmp_pct?: number | null; subscription?: number | null;
+  retail?: { category: string; allottable: number; applied: number; times?: number; chance_pct: number; one_in: number } | null;
+}
+export interface Digest {
+  day: string; at: number; ipos: DigestIpo[];
+  today: Record<'opening' | 'closing' | 'allotment' | 'listing', Array<{ name: string; segment: string; status: string }>>;
+}
+
+const IST_MS = 19_800_000;
+/** Catch-up window: a digest missed at 00:00 (Meenace restarting) still goes out until 09:00 IST, never later. */
+const LAST_SEND_HOUR = 9;
+
+const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const short = (name: string) => name.replace(/\s*\((?:india|mainboard)\)\s*/gi, ' ').replace(/\s+(?:private\s+)?(?:limited|ltd\.?)$/i, '').replace(/\s+/g, ' ').trim();
+const dayLabel = (iso: string) => new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+const seg = (s: string) => (s === 'sme' ? 'SME' : s === 'mainboard' ? 'Mainboard' : s);
+
+function gmpLine(i: DigestIpo, showSegment: boolean): string {
+  const tag = showSegment ? ` (${seg(i.segment)})` : '';
+  const when = i.status === 'open' ? `open, closes ${dayLabel(i.close!)}` : i.status === 'upcoming' ? (i.open ? `opens ${dayLabel(i.open)}` : 'upcoming') : `closed, lists ${i.listing ? dayLabel(i.listing) : 'soon'}`;
+  let move: string;
+  if (i.gmp_now === null) move = 'GMP not quoted yet';
+  else if (i.gmp_then === null) move = `GMP *${inr(i.gmp_now)}* (first quote)`;
+  else if (i.change === 0) move = `GMP *${inr(i.gmp_now)}*, unchanged`;
+  else move = `GMP ${inr(i.gmp_then)} → *${inr(i.gmp_now)}* (${i.change! > 0 ? '▲' : '▼'} ${inr(Math.abs(i.change!))})`;
+  const parts = [move];
+  if (i.profit_per_lot !== null && i.gmp_now !== null) parts.push(`${inr(i.profit_per_lot)} per lot${i.lot_size ? ` of ${i.lot_size}` : ''}`);
+  if (i.retail) parts.push(i.retail.chance_pct >= 100 ? `retail: every application gets a lot so far` : `retail chance *${i.retail.chance_pct}%* (1 in ${i.retail.one_in}, ${i.retail.applied.toLocaleString('en-IN')} applications for ${i.retail.allottable.toLocaleString('en-IN')} lots)`);
+  return `• *${short(i.name)}*${tag}, ${when}\n  ${parts.join(' · ')}`;
+}
+
+export function formatDigest(d: Digest, segment: IpoSegment = 'all'): string | null {
+  const keep = (s: string) => segment === 'all' || s === segment;
+  const ipos = d.ipos.filter(i => keep(i.segment));
+  const showSeg = segment === 'all';
+  const names = (list: Array<{ name: string; segment: string }>) => list.filter(x => keep(x.segment)).map(x => `${short(x.name)}${showSeg ? ` (${seg(x.segment)})` : ''}`);
+  const today = [
+    ['🔔 Opens', names(d.today.opening)], ['⏳ Closes', names(d.today.closing)],
+    ['🎯 Allotment out', names(d.today.allotment)], ['🚀 Lists', names(d.today.listing)],
+  ].filter(([, n]) => (n as string[]).length).map(([label, n]) => `${label}: ${(n as string[]).join(', ')}`);
+  const quoted = ipos.filter(i => i.gmp_now !== null);
+  const unquoted = ipos.filter(i => i.gmp_now === null);
+  if (!today.length && !ipos.length) return null;
+  const head = `📈 *IPO desk, ${dayLabel(d.day)}*${segment !== 'all' ? ` (${seg(segment)} only)` : ''}\n_GMP change over the last 24 hours, as of 12:00 am_`;
+  const blocks = [head];
+  if (today.length) blocks.push(`*Today*\n${today.join('\n')}`);
+  if (quoted.length) blocks.push(`*GMP*\n${quoted.map(i => gmpLine(i, showSeg)).join('\n')}`);
+  if (unquoted.length) blocks.push(`_No GMP yet: ${unquoted.map(i => short(i.name)).join(', ')}_`);
+  if (!quoted.length && !today.length) blocks.push('No IPOs on the desk right now.');
+  return blocks.join('\n\n');
+}
+
+/** 00:00 IST of the IST day holding `now`, as epoch seconds, and that day as YYYY-MM-DD. */
+export function istMidnight(now = Date.now()): { at: number; day: string; hour: number } {
+  const ist = now + IST_MS;
+  const dayStart = Math.floor(ist / 86_400_000) * 86_400_000;
+  return { at: (dayStart - IST_MS) / 1000, day: new Date(dayStart).toISOString().slice(0, 10), hour: Math.floor((ist - dayStart) / 3_600_000) };
+}
+
+export async function fetchDigest(at: number): Promise<Digest | null> {
+  const r = await kalvionRequest('GET', '/api/ipo/digest', { query: { at }, timeoutMs: 60000 });
+  return r.ok ? (r.data as Digest) : null;
+}
+
+/** Called every minute: sends each person with `ipo_digest` on today's digest once, from 00:00 until 09:00 IST. */
+export async function runIpoDigest(now = Date.now()) {
+  const { at, day, hour } = istMidnight(now);
+  if (hour >= LAST_SEND_HOUR) return;
+  const due = allUsers().filter(u => memoryStore.alerts(u.phone).ipo_digest && memoryStore.digestSent(u.phone) !== day);
+  if (!due.length) return;
+  const d = await fetchDigest(at);
+  if (!d) return;                                         // Kalvion unreachable: the next minute tries again
+  for (const u of due) {
+    const text = formatDigest(d, memoryStore.ipoSegment(u.phone));
+    memoryStore.markDigestSent(u.phone, day);
+    if (text) await deliver(u.phone, text, { holdIfClosed: true });
+  }
+}

@@ -3,9 +3,10 @@ import { memoryStore, AlertKind } from './memory/store.js';
 import { kalvionRequest } from './tools/kalvion.js';
 import { allUsers } from './users/registry.js';
 import { deliver } from './delivery.js';
+import { runIpoDigest } from './ipoDigest.js';
 
-// Proactive messages: due reminders (to whoever set them) and new IPO desk events (to each person who wants that
-// kind). Alpha/Beta updates come from Kalvion's paper bots through /internal/notify (server.ts). See delivery.ts.
+// Proactive messages: due reminders (to whoever set them), new IPO desk events (to each person who wants that
+// kind) and the 00:00 IST IPO digest (ipoDigest.ts). Alpha/Beta updates come from Kalvion's paper bots through /internal/notify (server.ts). See delivery.ts.
 const REMINDER_EVERY_MS = 30 * 1000;
 const EVENTS_EVERY_MS = 3 * 60 * 1000;
 const MAX_EVENTS_PER_MESSAGE = 8;
@@ -53,6 +54,7 @@ export function startScheduler() {
   setInterval(guard(() => runReminders(), 'reminders'), REMINDER_EVERY_MS);
   setInterval(guard(runIpoEvents, 'ipo events'), EVENTS_EVERY_MS);
   setTimeout(guard(runIpoEvents, 'ipo events'), 10000);
+  setInterval(guard(() => runIpoDigest(), 'ipo digest'), 60 * 1000);
   const next = reminderStore.nextDue();
-  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min; Alpha/Beta updates come from the paper bots (next reminder ${next ? formatIst(next.due) : 'none'})`);
+  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min, IPO digest at 00:00; Alpha/Beta updates come from the paper bots (next reminder ${next ? formatIst(next.due) : 'none'})`);
 }
