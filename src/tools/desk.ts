@@ -34,6 +34,14 @@ const minutesAgo = (epochSeconds: number | null | undefined, now = Date.now()) =
   epochSeconds ? Math.max(0, Math.round((now / 1000 - epochSeconds) / 60)) : null;
 const round = (n: unknown, d = 2) => (typeof n === 'number' && isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
 
+/** This cycle's closed legs, first closed first: "Sold 26100 CE: 144 → 69, P&L +4875 (30 Nov 11:30 → 2 Dec 09:30)". */
+export function closedLegs(p: any): string[] | undefined {
+  const at = (t: string) => `${Number(t.slice(8, 10))} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(t.slice(5, 7)) - 1]} ${t.slice(11, 16)}`;
+  const legs = (p?.legs || []).filter((l: any) => l.t_out).sort((a: any, b: any) => a.t_out.localeCompare(b.t_out) || a.id - b.id);
+  if (!legs.length) return undefined;
+  return legs.map((l: any) => `${l.side < 0 ? 'Sold' : 'Bought'} ${l.k} ${l.typ}${l.tag === 'cover' ? ' (cover)' : ''}: ${round(l.entry)} → ${round(l.exit)}, P&L ${l.pnl > 0 ? '+' : ''}${round(l.pnl)} (${at(l.t_in)} → ${at(l.t_out)})`);
+}
+
 export function freshness(status: any, now = Date.now()) {
   const page = status?.last_capture?.at ?? null;
   const sync = status?.last_sync ?? null;
@@ -362,7 +370,7 @@ export const deskTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_strategies_live',
-      description: "This week's mock (paper) trades of the Alpha and Beta option strategies, run by their rule engines: status, P&L, credit, target, open legs, latest events, next entry.",
+      description: "This week's mock (paper) trades of the Alpha and Beta option strategies, run by their rule engines: status, P&L, credit, target, open legs, closed legs with entry and exit prices and the P&L each one booked, latest events, next entry. When showing a position, list its closed legs as well as its open ones.",
       parametersJsonSchema: noParams
     },
     run: async () => {
@@ -372,7 +380,10 @@ export const deskTools: AgentTool[] = [
         expiry: p.expiry, status: p.status, entered: p.entry_t, pnl: p.status === 'closed' ? p.result?.pnl : p.pnl,
         net_after_charges: p.result?.net, credit: round(p.credit, 0), target: p.target, exit_rule: p.exit_rule,
         rolls: p.rolls, redeploys: p.redeploys, adjustments: p.adjustments,
-        open_legs: (p.open_legs || p.legs || []).filter((l: any) => !l.t_out).slice(0, 8).map((l: any) => `${l.side < 0 ? 'Sell' : 'Buy'} ${l.k} ${l.typ}${l.tag === 'cover' ? ' (cover)' : ''} @ ${l.entry}`),
+        open_legs: (p.open_legs || p.legs || []).filter((l: any) => !l.t_out).slice(0, 8).map((l: any) => `${l.side < 0 ? 'Sell' : 'Buy'} ${l.k} ${l.typ}${l.tag === 'cover' ? ' (cover)' : ''} @ ${round(l.entry)}${l.mark != null ? `, now ${l.mark}` : ''}`),
+        closed_legs: closedLegs(p),
+        booked_pnl_of_closed_legs: p.booked,
+        pnl_of_open_legs: p.status === 'open' && p.booked != null && p.pnl != null ? round(p.pnl - p.booked) : undefined,
         latest_events: (p.events || []).slice(-3).map((e: any) => `${e.t}: ${e.title}`),
         data_pending_for: p.pending_days?.length ? p.pending_days : undefined
       });

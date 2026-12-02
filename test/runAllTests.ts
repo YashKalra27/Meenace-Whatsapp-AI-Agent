@@ -23,7 +23,7 @@ const { memoryStore } = await import('../src/memory/store.js');
 const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminders/store.js');
 const { preparePending, confirmPending } = await import('../src/actions/pending.js');
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
-const { findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
+const { closedLegs, findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
 const { transcriptionOrder, hedged } = await import('../src/agent/gemini.js');
 const { formatDigest, istMidnight } = await import('../src/ipoDigest.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
@@ -168,6 +168,12 @@ assert(synced?.asked === true && seen.some(x => x.url === '/api/ipo/sync' && x.m
 console.log('\n📋 Suite 5b2: Strategy Next Step and Model Order');
 assert(/Monday, 30 November at 11:30 \(IST\) for the 2026-12-08 expiry/.test(nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } })), 'A waiting cycle names its own entry day, not the following cycle', nextStep({ current: { status: 'waiting', entry_day: '2026-11-30', expiry: '2026-12-08' }, next: { entry_t: '2026-12-07 11:30', expiry: '2026-12-15' } }));
 assert(/closed\. Next entry: Thursday, 3 December at 09:30/.test(nextStep({ current: { status: 'closed', expiry: '2026-12-01' }, next: { entry_t: '2026-12-03 09:30', expiry: '2026-12-08' } })), 'A closed cycle points at the next entry');
+const legsShown = closedLegs({ legs: [
+  { id: 2, typ: 'PE', k: 900, side: 1, entry: 10, exit: 4, pnl: -390, t_in: '2026-03-02T11:30', t_out: '2026-03-04T09:30', tag: 'cover' },
+  { id: 1, typ: 'CE', k: 1000, side: -1, entry: 50, exit: 20, pnl: 1950, t_in: '2026-03-02T11:30', t_out: '2026-03-03T09:30', tag: 'base' },
+  { id: 3, typ: 'CE', k: 1100, side: -1, entry: 5, exit: null, pnl: null, t_in: '2026-03-02T11:30', t_out: null, tag: '' }] });
+assert(legsShown?.length === 2 && legsShown[0] === 'Sold 1000 CE: 50 → 20, P&L +1950 (2 Mar 11:30 → 3 Mar 09:30)' && /^Bought 900 PE \(cover\): 10 → 4, P&L -390/.test(legsShown[1]), 'Closed legs show entry, exit and booked P&L, first closed first', legsShown?.join(' | '));
+assert(closedLegs({ legs: [] }) === undefined, 'No closed legs, nothing to show');
 {
   const sleep = (ms: number, v: string, fail = false) => (signal: AbortSignal) => new Promise<string>((res, rej) => {
     const t = setTimeout(() => (fail ? rej(new Error('503')) : res(v)), ms);
