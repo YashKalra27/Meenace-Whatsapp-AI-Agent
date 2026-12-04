@@ -1,4 +1,4 @@
-import { GoogleGenAI, ApiError, Content, Part } from '@google/genai';
+import { GoogleGenAI, ApiError, Content, Part, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 import { toolsFor, executeTool, ownerContext } from '../tools/index.js';
 import { ToolContext } from '../tools/types.js';
@@ -64,6 +64,8 @@ export async function hedged<T>(primary: string, backup: string, start: (model: 
 }
 
 // Guards against a model stuck calling tools in a loop; most replies need one or two rounds
+const THINKING = ({ minimal: ThinkingLevel.MINIMAL, low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH } as Record<string, ThinkingLevel>)[
+  (process.env.GEMINI_THINKING || 'low').toLowerCase()];
 const MAX_TOOL_ROUNDS = 10;                 // several Ledger questions in one message need several reads
 
 export const NOT_CONFIGURED_REPLY = "Meenace isn't connected to Gemini yet (GEMINI_API_KEY is not set), so I can't answer right now.";
@@ -108,7 +110,10 @@ export async function processWithAgent(params: {
   const config = {
     systemInstruction: buildSystemPrompt(user),
     tools: [{ functionDeclarations: toolsFor(user).map(t => t.declaration) }],
-    maxOutputTokens: 8192
+    maxOutputTokens: 8192,
+    // Some reasoning before answering: with none, the lite models agree with a leading question even when the
+    // tool results they just read say otherwise (seen 4 Dec 2026 on a Ledger question). GEMINI_THINKING=minimal|low|medium|high.
+    ...(THINKING ? { thinkingConfig: { thinkingLevel: THINKING } } : {})
   };
 
   // A model that has failed in this request isn't asked again; the conversation (including tool results) carries over.

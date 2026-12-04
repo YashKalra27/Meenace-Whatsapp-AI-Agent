@@ -428,7 +428,7 @@ export const deskTools: AgentTool[] = [
     ownerOnly: true,
     declaration: {
       name: 'ledger_month',
-      description: "The owner's monthly ledger update (Kalvion › Banks): the questions waiting for him (numbered), what each label means, the month's figure for the Ledger and the Balance Check after it. Use when he asks about the ledger update, or replies to its WhatsApp message. month is YYYY-MM (the update he was asked about; November 2026 is 2026-11).",
+      description: "The owner's monthly ledger update (Kalvion › Banks): the questions waiting for him (numbered), what each label means, the month's figure for the Ledger, the Balance Check at the start (opening_balance_check) and after it, his own entries with their reasons, the rows he labelled, the month's notes, and how_it_works (how the Dashboard, Expenses and Balance Check fit together). Use when he asks about the ledger update or replies to its message, AND whenever he asks why something was counted, or says a month's figure or an entry is wrong: read it before answering. month is YYYY-MM (the update he was asked about; November 2026 is 2026-11).",
       parametersJsonSchema: { type: 'object', properties: { month: { type: 'string' }, show_auto: { type: 'boolean', description: 'Also list the rows labelled automatically.' } }, required: ['month'] }
     },
     run: async args => {
@@ -440,7 +440,15 @@ export const deskTools: AgentTool[] = [
         questions: (d.questions || []).map((q: any) => ({ n: q.extra.n, amount: q.amount, day: q.day, account: q.where, description: q.description, question: q.ask, suggested_label: q.suggest || undefined })),
         labels: d.labels,
         segments: d.segments.map((s: any) => `${s.name}: ${s.count} rows, ₹${s.total}`),
-        balance_check: d.balance.rows.map((x: any) => `${x.name}: ${x.value ?? 'missing'}`), balance_check_difference: d.difference, note: d.note || undefined
+        balance_check: d.balance.rows.map((x: any) => `${x.name}: ${x.value ?? 'missing'} (${x.from})`), balance_check_total: d.balance.total,
+        balance_check_difference: d.difference, note: d.note || undefined,
+        opening_balance_check: d.opening_balance_check || undefined,
+        written: d.state === 'written' ? 'Approved and written to the Ledger: figure and Balance Check above are the approved record.' : undefined,
+        your_entries: d.items.filter((i: any) => i.source === 'manual' || i.source === 'extra' || i.source === 'derived')
+          .map((i: any) => `${i.day} ${i.where}: ${i.amount} "${i.description}" → ${i.label}${i.reason ? ` (${i.reason})` : ''}`),
+        labelled_by_him: d.items.filter((i: any) => i.by === 'owner' && i.source !== 'manual')
+          .map((i: any) => `${i.day} ${i.where} ${i.amount} ${i.description.slice(0, 40)} → ${i.label}${i.reason ? ` (${i.reason})` : ''}`).slice(0, 80),
+        how_it_works: d.how_it_works
       };
       if (args.show_auto) out.auto = d.items.filter((i: any) => i.by === 'rule' && i.label).map((i: any) => `${i.day} ${i.where} ${i.amount} ${i.description.slice(0, 40)} → ${i.label}`);
       return out;

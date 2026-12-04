@@ -76,6 +76,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `GEMINI_API_KEY` | yes | Google AI Studio key |
 | `GEMINI_MODEL` | no | Default `gemini-3.5-flash-lite` |
 | `GEMINI_FALLBACK_MODELS` | no | Comma-separated, default `gemini-3.1-flash-lite,gemini-3.6-flash` |
+| `GEMINI_THINKING` | no | Reasoning before each answer: `minimal`, `low` (default), `medium`, `high`. With none, the lite models agreed with a leading Ledger question against the data; `low` got it right 3/3 at 10-13 s, `medium` 3/3 at 18-25 s (4 Dec 2026) |
 | `GEMINI_TIMEOUT_MS` | no | Per-model attempt limit, default 35000 |
 | `WHATSAPP_TOKEN` | yes | Permanent System User token (Meta Business Settings → System Users) |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | ID of Meenace's registered number (find it with `whatsapp_biz_phone_numbers`) |
