@@ -356,8 +356,8 @@ app.post('/internal/notify', async (req: Request, res: Response) => {
   const hold = req.body?.hold !== false;
   const results: Record<string, string> = {};
   for (const u of allUsers()) {
-    if (topic === 'ledger' && u.role !== 'owner') continue;          // the owner's books: never anyone else's
-    if (memoryStore.alerts(u.phone)[topic]) results[u.name] = await deliver(u.phone, text, { holdIfClosed: hold });
+    if ((topic === 'ledger' || topic === 'cards') && u.role !== 'owner') continue;   // the owner's books and bills: never anyone else's
+    if (memoryStore.alerts(u.phone)[topic]) results[u.name] = await deliver(u.phone, text, { holdIfClosed: hold, key: typeof req.body?.key === 'string' ? req.body.key.slice(0, 60) : undefined });
   }
   res.json({ ok: true, results });
 });

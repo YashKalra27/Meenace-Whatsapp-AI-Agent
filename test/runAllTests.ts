@@ -137,6 +137,8 @@ const fakeKalvion = http.createServer((req, res) => {
       rows: [{ row: 1, cells: { B: 'PAN DIRECTORY' } }, { row: 3, cells: { B: 'Serial No.', C: 'Name', D: 'PAN / Identification' } },
         ...Array.from({ length: 120 }, (_, i) => ({ row: i + 4, cells: { B: i + 1, C: `Person ${i + 1}`, D: `ABCDE${String(1000 + i)}F` } }))] });
     if (u.startsWith('/api/banks/ledger/cells')) return json(200, { result: JSON.parse(body).edits.map((e: any) => ({ ...e, before: { value: 0 }, after: { value: e.value } })), rev: 8, undo_with_rev: 8 });
+    if (u.startsWith('/api/banks/cards/sbi/paid')) return json(200, { id: 5, card: 'sbi', card_name: 'SBI Cashback', total_due: 44949, paid_at: JSON.parse(body).day || '2026-12-05', paid_note: JSON.parse(body).note });
+    if (u.startsWith('/api/banks/cards/statements/5/paid') && req.method === 'DELETE') return json(200, { id: 5, paid_at: null });
     if (u.startsWith('/api/banks/ledger/query')) return json(200, { sheet: 'EQUITY', matched: 14, result: 14, echo: JSON.parse(body) });
     if (u.startsWith('/api/banks/ledger/search')) return json(400, { detail: 'Say what to look for.' });
     if (u === '/api/brokers/orders' && req.method === 'POST') return json(200, { placed: true, order_ids: ['GMK77'], status: 'OPEN' });
@@ -190,6 +192,14 @@ const noValue: any = await executeTool('ledger_edit', { edits: [{ sheet: 'Expens
 assert(/Give number, text or clear for J20/.test(noValue?.error || ''), 'An edit without a value is refused before reaching Kalvion');
 const q14: any = await executeTool('ledger_query', { sheet: 'EQUITY', op: 'count', column: 'P/L', where: [{ column: 'P/L', op: '<', value: '0' }] });
 assert(q14?.result === 14 && q14.echo.where[0].op === '<' && q14.echo.all_rows === false, 'ledger_query asks Kalvion for an exact count');
+const paidSbi: any = await executeTool('card_mark_paid', { card: 'sbi' });
+assert(paidSbi?.marked_paid?.paid_at === '2026-12-05' && seen.at(-1)?.method === 'POST' && JSON.parse(seen.at(-1)?.body || '{}').note === 'told Meenace', '"paid SBI" marks the latest SBI bill paid in Kalvion');
+const unpaidSbi: any = await executeTool('card_mark_paid', { statement_id: 5, undo: true });
+assert(unpaidSbi?.marked_unpaid?.paid_at === null && seen.at(-1)?.method === 'DELETE', 'A bill can be marked unpaid again');
+memoryStore.addMissed(OWNER, 'Card bill A', 'card-reminder');
+memoryStore.addMissed(OWNER, 'Card bill B', 'card-reminder');
+const heldNow = memoryStore.takeMissed(OWNER).map(m => m.text);
+assert(heldNow.filter(t => /^Card bill/.test(t)).join() === 'Card bill B', 'A held daily reminder is replaced, never piled up', heldNow.join(' | '));
 const badSearch: any = await executeTool('ledger_search', { query: '' });
 assert(/Say what to look for/.test(badSearch?.detail || ''), "Kalvion's reason comes back on a refused ledger call");
 assert(/full read and edit access[\s\S]*PAN Directory included/.test(buildSystemPrompt({ phone: OWNER, name: 'Yash', role: 'owner' })), 'The owner\'s prompt says Meenace has the whole Ledger');
@@ -294,6 +304,8 @@ const nres: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Ro
 assert(nres?.results && Object.values(nres.results).includes('sent'), 'A bot update reaches people with the strategy alert on', JSON.stringify(nres));
 assert(/Beta · Roll 1/.test(webhookLogger.getLogs(5).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), 'It goes out on WhatsApp');
 assert((await post({ topic: 'nonsense', text: 'x' })).status === 400, 'Unknown topics are refused');
+const cres: any = await (await post({ topic: 'cards', text: '💳 *Card bill to pay*', hold: true, key: 'card-reminder' })).json();
+assert(cres?.results && Object.keys(cres.results).length === 1 && Object.values(cres.results)[0] === 'sent', 'Card bill reminders go to the owner only', JSON.stringify(cres));
 notifyServer.close();
 
 // -------------------------------------------------------------------------
