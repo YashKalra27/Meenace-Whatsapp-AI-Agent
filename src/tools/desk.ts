@@ -470,7 +470,9 @@ export const deskTools: AgentTool[] = [
     },
     run: async args => {
       const r = await kalvionRequest('POST', '/api/banks/ledger/month/approve', { body: { month: args.month, leftover: args.leftover || 'none', reason: args.reason || '' }, timeoutMs: 60000 });
-      return r.ok ? { written: true, figure: r.data.figure, balance_check_difference: r.data.difference, ledger_revision: r.data.rev } : fail(r);
+      if (r.ok) return { written: true, figure: r.data.figure, balance_check_difference: Math.round((r.data.difference ?? 0) * 100) / 100, ledger_revision: r.data.rev };
+      return { written: false, ...fail(r),
+               tell_him: 'Nothing was written to the Ledger. Give him the reason in detail, in plain words. Only suggest trying again if Kalvion could not be reached; otherwise say what has to change first.' };
     }
   },
   {
