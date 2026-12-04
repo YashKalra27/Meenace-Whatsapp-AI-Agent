@@ -23,10 +23,10 @@ export interface Memory {
 // What is pushed to WhatsApp. IPO subscription ticks are noisy, so they start off; GMP moves come once a day in the
 // 00:00 IST IPO digest (ipo_digest) rather than one by one (gmp); the strategy updates (hourly Alpha/Beta snapshots
 // plus every adjustment) start on for the owner only.
-export const ALERT_KINDS = ['ipo_digest', 'gmp', 'allotment', 'new', 'tab', 'subscription', 'strategy'] as const;
+export const ALERT_KINDS = ['ipo_digest', 'gmp', 'allotment', 'new', 'tab', 'subscription', 'strategy', 'ledger'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
-export const OWNER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: true, gmp: false, allotment: true, new: true, tab: true, subscription: false, strategy: true };
-export const MEMBER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: false, gmp: false, allotment: false, new: false, tab: false, subscription: false, strategy: false };
+export const OWNER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: true, gmp: false, allotment: true, new: true, tab: true, subscription: false, strategy: true, ledger: true };
+export const MEMBER_ALERTS: Record<AlertKind, boolean> = { ipo_digest: false, gmp: false, allotment: false, new: false, tab: false, subscription: false, strategy: false, ledger: false };
 /** Which IPOs a person's IPO messages cover. */
 export const IPO_SEGMENTS = ['all', 'mainboard', 'sme'] as const;
 export type IpoSegment = (typeof IPO_SEGMENTS)[number];

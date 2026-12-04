@@ -423,6 +423,56 @@ export const deskTools: AgentTool[] = [
       return r.ok ? r.data : fail(r);
     }
   },
+  // ---------------------------------------------------------------- the monthly ledger update (owner only)
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'ledger_month',
+      description: "The owner's monthly ledger update (Kalvion › Banks): the questions waiting for him (numbered), what each label means, the month's figure for the Ledger and the Balance Check after it. Use when he asks about the ledger update, or replies to its WhatsApp message. month is YYYY-MM (the update he was asked about; November 2026 is 2026-11).",
+      parametersJsonSchema: { type: 'object', properties: { month: { type: 'string' }, show_auto: { type: 'boolean', description: 'Also list the rows labelled automatically.' } }, required: ['month'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('GET', '/api/banks/ledger/month', { query: { month: String(args.month) }, timeoutMs: 60000 });
+      if (!r.ok) return fail(r);
+      const d = r.data;
+      const out: any = {
+        month: d.month, period: `${d.start} to ${d.until}`, state: d.state, ledger_figure: d.figure,
+        questions: (d.questions || []).map((q: any) => ({ n: q.extra.n, amount: q.amount, day: q.day, account: q.where, description: q.description, question: q.ask, suggested_label: q.suggest || undefined })),
+        labels: d.labels,
+        segments: d.segments.map((s: any) => `${s.name}: ${s.count} rows, ₹${s.total}`),
+        balance_check: d.balance.rows.map((x: any) => `${x.name}: ${x.value ?? 'missing'}`), balance_check_difference: d.difference, note: d.note || undefined
+      };
+      if (args.show_auto) out.auto = d.items.filter((i: any) => i.by === 'rule' && i.label).map((i: any) => `${i.day} ${i.where} ${i.amount} ${i.description.slice(0, 40)} → ${i.label}`);
+      return out;
+    }
+  },
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'ledger_answer',
+      description: "Record the owner's answers to the ledger questions, e.g. he replies \"1 mine, 2 ipo, 3 settle\". Each answer: n (the question number from ledger_month) and label (one of the keys ledger_month lists under labels; only mine counts in the Ledger), with an optional short note in his words. Only record what he actually said; ask him if a reply is unclear.",
+      parametersJsonSchema: { type: 'object', properties: { month: { type: 'string' }, answers: { type: 'array', items: { type: 'object', properties: { n: { type: 'number' }, label: { type: 'string' }, note: { type: 'string' } }, required: ['n', 'label'] } } }, required: ['month', 'answers'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('POST', '/api/banks/ledger/month/answers', { body: { month: args.month, answers: args.answers }, timeoutMs: 60000 });
+      if (!r.ok) return fail(r);
+      const d = r.data.month;
+      return { saved: r.data.saved, still_waiting: (d.questions || []).map((q: any) => ({ n: q.extra.n, amount: q.amount, description: q.description, question: q.ask })),
+               ledger_figure: d.figure, balance_check_difference: d.difference, next: (d.questions || []).length ? 'Ask him about the ones still waiting.' : 'Show him the figure and the Balance Check, and ask him to approve.' };
+    }
+  },
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'ledger_approve',
+      description: "Write the approved month into the owner's Ledger: the figure into that month's Expenses row and the new Balance Check. Only after he clearly says approve. If the Balance Check is off, he must choose leftover: 'log' (the Adjustment Factor log, with his reason) or 'fold' (into the month's figure); never choose for him.",
+      parametersJsonSchema: { type: 'object', properties: { month: { type: 'string' }, leftover: { type: 'string', enum: ['none', 'log', 'fold'] }, reason: { type: 'string' } }, required: ['month'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('POST', '/api/banks/ledger/month/approve', { body: { month: args.month, leftover: args.leftover || 'none', reason: args.reason || '' }, timeoutMs: 60000 });
+      return r.ok ? { written: true, figure: r.data.figure, balance_check_difference: r.data.difference, ledger_revision: r.data.rev } : fail(r);
+    }
+  },
   {
     declaration: {
       name: 'ipo_daily_digest',

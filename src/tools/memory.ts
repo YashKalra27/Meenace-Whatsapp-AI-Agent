@@ -55,7 +55,7 @@ export const memoryTools: AgentTool[] = [
     declaration: {
       name: 'alerts_settings',
       description:
-        'Show or change what Meenace pushes to this person on WhatsApp: ipo_digest (one IPO message at 00:00 IST: each IPO\'s GMP 24 hours ago vs now, profit per lot, retail allotment odds for open ones, and what opens, closes, allots and lists that day), strategy (hourly Alpha/Beta updates 09:30-15:30 on trading days while a strategy runs, plus every entry, adjustment and exit as it happens), gmp (every single GMP move as it happens; noisy, the digest replaces it), allotment (allotment results), new (new IPOs), tab (the IPO Premium browser stopped feeding Kalvion), subscription (subscription updates, noisy). ipo_segment chooses which IPOs their IPO messages cover: all, mainboard or sme. Call with no arguments to show the current settings.',
+        'Show or change what Meenace pushes to this person on WhatsApp: ipo_digest (one IPO message at 00:00 IST: each IPO\'s GMP 24 hours ago vs now, profit per lot, retail allotment odds for open ones, and what opens, closes, allots and lists that day), strategy (hourly Alpha/Beta updates 09:30-15:30 on trading days while a strategy runs, plus every entry, adjustment and exit as it happens), gmp (every single GMP move as it happens; noisy, the digest replaces it), allotment (allotment results), new (new IPOs), tab (the IPO Premium browser stopped feeding Kalvion), subscription (subscription updates, noisy), ledger (owner only: the monthly ledger update, its questions and approval). ipo_segment chooses which IPOs their IPO messages cover: all, mainboard or sme. Call with no arguments to show the current settings.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
