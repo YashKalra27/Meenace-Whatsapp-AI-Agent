@@ -52,6 +52,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/tools/desk.ts` | IPO desk (overview with freshness, detail, listed, bids, allotments, events, sync, allotment check, bid prepare), portfolio, strategies, banks, credit cards (`kalvion_credit_cards`), system status, Upstox re-login |
 | `src/tools/memory.ts` / `src/memory/store.ts` | Long-term memory per person, alert settings, messages held while the 24 h window was closed |
 | `src/users/registry.ts` / `src/tools/users.ts` | Owner + members; owner-only `users_list`, `user_add_prepare`, `user_remove_prepare`; `message_user` (owner → anyone, member → owner) |
+| `src/tools/ledger.ts` | The owner's Ledger (owner only): `ledger_sheets`, `ledger_read`, `ledger_search`, `ledger_query` (exact counts/totals by Kalvion), `ledger_print` (sends a whole sheet itself, past the model's reply length), `ledger_edit`, `ledger_rows`, `ledger_undo`, `ledger_set_balances`. The monthly ledger update tools (`ledger_month`, `ledger_answer`, `ledger_approve`) are in `desk.ts` |
 | `src/tools/brokers.ts` | `stock_order_accounts`, `stock_order_prepare`, `stock_order_cancel_prepare` (Kalvion `/api/brokers/orders*`) |
 | `src/delivery.ts` | Sends inside WhatsApp's 24 h window, else holds (or drops stale snapshots) |
 | `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders per person (one-off, daily, weekdays, weekly; IST), said back as today/tomorrow, with a record of what was sent |
@@ -64,7 +65,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendTemplate`, `markAsRead` |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 101 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 131 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -114,6 +115,7 @@ Kalvion's own rule applies: *bind to 127.0.0.1 unless `KALVION_API_TOKEN` is set
 | `kalvion_ipo_list` / `_applications` / `_allotments` | `/api/ipo/list`, `/applications`, `/allotments` |
 | `ipo_daily_digest`, the 00:00 digest | `/api/ipo/digest?at=<epoch>` |
 | `kalvion_credit_cards` | `/api/banks/cards`, `/api/banks/cards/transactions` |
+| `ledger_*` (owner only) | `/api/banks/ledger/sheets`, `read`, `search`, `query`, `cells`, `rows`, `undo`, `month`, `month/answers`, `month/balances`, `month/approve` |
 
 Other Kalvion endpoints worth knowing for new tools: `/api/market/candles?key&interval&days`, `/api/options/expiries`, `/api/options/contracts?expiry=`, `/api/builder/chain`, `/api/market/live-chain`, `POST /api/backtests`, `POST /api/sweeps`, `/api/jobs/{id}`, `/api/ipo/sauda`. The EC2 agent (via `/api/remote/{host}/…` → `/v1/…`): `bots/{name}`, `bots/{name}/logs`, `bots/{name}/config`, `bots/{name}/tradebook`, `audit`, and the **mutating** `bots/{name}/{start|stop|restart}`, `kill-switch`, `bots/{name}/config` (PUT), `bots/{name}/code` (PUT), `bots/{name}/rollback`, `token/refresh`, `git/pull`.
 
@@ -130,6 +132,7 @@ These are product decisions, not style. Keep them unless Yash explicitly changes
 4. **WhatsApp style.** Short, `*bold*` for key figures, bullets, no tables or headings, ₹ with Indian digit grouping, IST times.
 5. **Honest about being an AI** (Gemini) when asked.
 6. **Fail politely.** Quota exhausted (HTTP 429) → the fixed quota message; other Gemini errors → "trouble thinking, resend"; no Gemini key → "not connected". Never fall back to invented answers.
+8. **The Ledger is the owner's alone.** Full read and edit access for the owner, PAN Directory included; members never see the tools or the prompt section. Every edit is a new Ledger revision with the one before kept (`ledger_undo`). The ledger text, PANs included, goes to Gemini when he asks about it (see section 9).
 
 ## 7. Extending Meenace
 
@@ -164,14 +167,14 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 - **Google Search grounding is not in the free tier** for this key (`RESOURCE_EXHAUSTED`), so current information comes from `news_headlines` (Google News RSS), `wikipedia_lookup` and `read_web_page`.
 - Flash models are sometimes overloaded (503) for long stretches; the fallback chain keeps replies coming from Flash-Lite meanwhile.
 - Each tool round is one request: a message that uses one tool costs two requests.
-- `MAX_TOOL_ROUNDS = 5` in `gemini.ts` is a loop guard, not a rate limit.
+- `MAX_TOOL_ROUNDS = 10` in `gemini.ts` is a loop guard, not a rate limit (several Ledger questions in one message need several reads). Replies may be up to 8,192 tokens; whole sheets go out through `ledger_print`, not the model.
 - Gemini 3.x returns thought signatures with function calls; the loop sends the model's turn back unchanged so they are preserved. Keep it that way.
 
 ## 10. Operating and testing
 
 ```bash
 npm install
-npm test            # 101 checks, temp DATA_DIR, no network except a local fake Kalvion
+npm test            # 131 checks, temp DATA_DIR, no network except a local fake Kalvion
 npm run typecheck
 npm start           # needs .env; SIMULATION_MODE=true logs instead of sending
 ```

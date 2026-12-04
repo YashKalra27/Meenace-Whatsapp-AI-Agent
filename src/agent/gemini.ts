@@ -64,7 +64,7 @@ export async function hedged<T>(primary: string, backup: string, start: (model: 
 }
 
 // Guards against a model stuck calling tools in a loop; most replies need one or two rounds
-const MAX_TOOL_ROUNDS = 6;
+const MAX_TOOL_ROUNDS = 10;                 // several Ledger questions in one message need several reads
 
 export const NOT_CONFIGURED_REPLY = "Meenace isn't connected to Gemini yet (GEMINI_API_KEY is not set), so I can't answer right now.";
 export const QUOTA_EXHAUSTED_REPLY = "Sorry, I've used up my AI quota for now, so I can't answer properly at the moment. 🙏 Please try again a little later and I'll be right here!";
@@ -108,7 +108,7 @@ export async function processWithAgent(params: {
   const config = {
     systemInstruction: buildSystemPrompt(user),
     tools: [{ functionDeclarations: toolsFor(user).map(t => t.declaration) }],
-    maxOutputTokens: 2048
+    maxOutputTokens: 8192
   };
 
   // A model that has failed in this request isn't asked again; the conversation (including tool results) carries over.

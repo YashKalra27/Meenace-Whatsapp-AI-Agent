@@ -31,6 +31,7 @@ const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js'
 const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await import('../src/users/registry.js');
 const { pickAccount } = await import('../src/tools/brokers.js');
 const { toolsFor } = await import('../src/tools/index.js');
+const { sheetText, show } = await import('../src/tools/ledger.js');
 
 let passed = 0;
 let failed = 0;
@@ -132,6 +133,12 @@ const fakeKalvion = http.createServer((req, res) => {
       const b = JSON.parse(body);
       return json(200, { ...b, account: 'Groww (Kabir Mehta)', symbol: 'RELIANCE', order_type: 'LIMIT', asked_type: 'MARKET', price: 1507.5, ltp: 1500, value: 1507.5 * b.quantity, notes: [], orders_enabled: true });
     }
+    if (u.startsWith('/api/banks/ledger/read')) return json(200, { rev: 7, sheet: 'PAN Directory', header_row: 3, columns: { B: 'Serial No.', C: 'Name', D: 'PAN / Identification' },
+      rows: [{ row: 1, cells: { B: 'PAN DIRECTORY' } }, { row: 3, cells: { B: 'Serial No.', C: 'Name', D: 'PAN / Identification' } },
+        ...Array.from({ length: 120 }, (_, i) => ({ row: i + 4, cells: { B: i + 1, C: `Person ${i + 1}`, D: `ABCDE${String(1000 + i)}F` } }))] });
+    if (u.startsWith('/api/banks/ledger/cells')) return json(200, { result: JSON.parse(body).edits.map((e: any) => ({ ...e, before: { value: 0 }, after: { value: e.value } })), rev: 8, undo_with_rev: 8 });
+    if (u.startsWith('/api/banks/ledger/query')) return json(200, { sheet: 'EQUITY', matched: 14, result: 14, echo: JSON.parse(body) });
+    if (u.startsWith('/api/banks/ledger/search')) return json(400, { detail: 'Say what to look for.' });
     if (u === '/api/brokers/orders' && req.method === 'POST') return json(200, { placed: true, order_ids: ['GMK77'], status: 'OPEN' });
     json(200, [{ name: 'NIFTY 50', ltp: 25000 }]);
   });
@@ -163,6 +170,29 @@ assert(findIpo('airpro', IPOS).row?.id === 11 && findIpo('12', IPOS).row?.id ===
 assert(!findIpo('zzz', IPOS).row, 'An unknown IPO name finds nothing');
 const synced: any = await executeTool('kalvion_ipo_sync_now', {});
 assert(synced?.asked === true && seen.some(x => x.url === '/api/ipo/sync' && x.method === 'POST'), 'Sync now POSTs to Kalvion');
+
+// -------------------------------------------------------------------------
+console.log('\n📋 Suite 5b1: The Ledger');
+assert(show(-770605.89) === '-7,70,605.89' && show(1234567) === '12,34,567' && show(678.743589744) === '678.74', 'Ledger numbers print with Indian grouping and 2 decimals');
+const pan: any = await executeTool('ledger_read', { sheet: 'PAN Directory' });
+assert(pan?.rows?.length === 122 && seen.at(-1)?.url === '/api/banks/ledger/read?sheet=PAN+Directory', 'ledger_read returns the whole sheet', seen.at(-1)?.url);
+const text = sheetText(pan);
+assert(/^📄 \*PAN Directory\*\n1\. PAN DIRECTORY\n4\. Serial No\.: 1 · Name: Person 1 · PAN \/ Identification: ABCDE1000F/.test(text) && !/^3\. /m.test(text), 'A sheet prints one line per row with its column names, header row left out', text.slice(0, 160));
+windowManager.recordCustomerInbound(OWNER);
+webhookLogger.clearLogs();
+const printed: any = await executeTool('ledger_print', { sheet: 'PAN Directory' });
+const bodies = webhookLogger.getLogs(50).filter(l => l.direction === 'outbound').map(l => l.payload?.text?.body || '').reverse();
+assert(printed?.sent_messages === bodies.length && bodies.length >= 2 && /Person 120 · PAN \/ Identification: ABCDE1119F/.test(bodies.join('\n')), 'ledger_print sends every row itself, in order', JSON.stringify(printed));
+const edited: any = await executeTool('ledger_edit', { edits: [{ sheet: 'Expenses', cell: 'J20', number: -150 }, { sheet: 'Expenses', cell: 'C20', text: 'January 2027' }, { sheet: 'Expenses', cell: 'E5', clear: true }] });
+const sentEdits = JSON.parse(seen.at(-1)?.body || '{}').edits;
+assert(edited?.undo_with_rev === 8 && sentEdits[0].value === -150 && sentEdits[1].value === 'January 2027' && sentEdits[2].value === null, 'ledger_edit sends numbers, text and clears', JSON.stringify(sentEdits));
+const noValue: any = await executeTool('ledger_edit', { edits: [{ sheet: 'Expenses', cell: 'J20' }] });
+assert(/Give number, text or clear for J20/.test(noValue?.error || ''), 'An edit without a value is refused before reaching Kalvion');
+const q14: any = await executeTool('ledger_query', { sheet: 'EQUITY', op: 'count', column: 'P/L', where: [{ column: 'P/L', op: '<', value: '0' }] });
+assert(q14?.result === 14 && q14.echo.where[0].op === '<' && q14.echo.all_rows === false, 'ledger_query asks Kalvion for an exact count');
+const badSearch: any = await executeTool('ledger_search', { query: '' });
+assert(/Say what to look for/.test(badSearch?.detail || ''), "Kalvion's reason comes back on a refused ledger call");
+assert(/full read and edit access[\s\S]*PAN Directory included/.test(buildSystemPrompt({ phone: OWNER, name: 'Yash', role: 'owner' })), 'The owner\'s prompt says Meenace has the whole Ledger');
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 5b2: Strategy Next Step and Model Order');
@@ -303,6 +333,8 @@ assert(memoryStore.list(BRO).length === 1 && !memoryStore.list(OWNER).some(m => 
 assert(!/cricket/.test(buildSystemPrompt({ ...broCtx, phone: OWNER, name: 'Yash', role: 'owner' })) && /cricket/i.test(buildSystemPrompt(broCtx)), "One person's memory never reaches the other's prompt");
 await executeTool('reminder_set', { text: 'Bro reminder', in_minutes: 30 }, broCtx);
 assert(reminderStore.list(BRO).length === 1 && !reminderStore.list(OWNER).some(r => r.text === 'Bro reminder'), 'Reminders are kept per person');
+const memberLedger: any = await executeTool('ledger_read', { sheet: 'PAN Directory' }, broCtx);
+assert(memberLedger?.error === 'Only the owner can do that.' && !toolsFor(broCtx).some(t => /^ledger_/.test(t.declaration.name || '')) && !/THE LEDGER/.test(buildSystemPrompt(broCtx)), 'Members never get the Ledger (tools or prompt)');
 assert(!toolsFor(broCtx).some(t => t.declaration.name === 'user_add_prepare' || t.declaration.name === 'users_list'), 'Members do not get the owner-only tools');
 assert(/Only the owner/.test(((await executeTool('user_remove_prepare', { name: 'Kabir' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
 assert(toolsFor(broCtx).some(t => t.declaration.name === 'message_user'), 'Members can pass a message (to the owner)');

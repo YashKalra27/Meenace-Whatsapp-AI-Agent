@@ -42,7 +42,7 @@ export async function kalvionGet(apiPath: string, query: Record<string, string |
 
 // Full JSON for tools that summarise Kalvion's replies themselves (no truncation), and for POSTs.
 export async function kalvionRequest(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   apiPath: string,
   options: { query?: Record<string, string | number | undefined>; body?: unknown; timeoutMs?: number } = {}
 ): Promise<{ ok: true; data: any } | { ok: false; error: string; detail?: string }> {

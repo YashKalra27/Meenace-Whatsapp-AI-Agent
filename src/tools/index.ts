@@ -7,11 +7,12 @@ import { reminderTools } from './reminders.js';
 import { webTools } from './web.js';
 import { userTools } from './users.js';
 import { brokerTools } from './brokers.js';
+import { ledgerTools } from './ledger.js';
 import { owner } from '../users/registry.js';
 
 // Every tool Meenace can use. Add a new capability by writing an AgentTool and listing it here.
 export const agentTools: AgentTool[] = [
-  ...coreTools, ...memoryTools, ...reminderTools, ...webTools, ...kalvionTools, ...deskTools, ...brokerTools, ...userTools
+  ...coreTools, ...memoryTools, ...reminderTools, ...webTools, ...kalvionTools, ...deskTools, ...ledgerTools, ...brokerTools, ...userTools
 ];
 
 export function toolsFor(ctx: ToolContext): AgentTool[] {
