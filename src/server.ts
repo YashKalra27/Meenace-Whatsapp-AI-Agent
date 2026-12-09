@@ -239,7 +239,10 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
     // Reminders and alerts that came due while WhatsApp's 24-hour window was closed
     const missed = memoryStore.takeMissed(senderPhone);
     if (missed.length) {
-      await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${missed.map(m => m.text).join('\n\n')}` });
+      // Strategy alerts lead: behind a night's IPO digest they were easy to miss (Beta's target exit, 9 Dec 2026)
+      const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta)\b/.test(t.split('\n')[0]);
+      const ordered = [...missed.filter(m => isStrategy(m.text)), ...missed.filter(m => !isStrategy(m.text))];
+      await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${ordered.map(m => m.text).join('\n\n')}` });
     }
 
     let mediaParts: Array<{ mimeType: string; data: string }> = [];
