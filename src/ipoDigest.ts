@@ -86,6 +86,6 @@ export async function runIpoDigest(now = Date.now()) {
   for (const u of due) {
     const text = formatDigest(d, memoryStore.ipoSegment(u.phone));
     memoryStore.markDigestSent(u.phone, day);
-    if (text) await deliver(u.phone, text, { holdIfClosed: true });
+    if (text) await deliver(u.phone, text, { holdIfClosed: true, priority: 'routine' });
   }
 }

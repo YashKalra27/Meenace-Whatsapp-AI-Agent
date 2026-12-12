@@ -40,7 +40,7 @@ export const userTools: AgentTool[] = [
       const text = String(args.message || '').trim();
       if (!text) return { error: 'Empty message.' };
       const result = await deliver(hits[0].phone, `📨 *Message from ${ctx.name}*\n${text}`);
-      return { to: hits[0].name, result: result === 'sent' ? 'delivered now' : 'held: they get it when they next message Meenace (WhatsApp 24-hour rule)' };
+      return { to: hits[0].name, result: result === 'sent' ? 'delivered now' : result === 'queued' ? 'WhatsApp did not answer; retrying every minute' : 'held: they get it when they next message Meenace (WhatsApp 24-hour rule)' };
     }
   },
   {

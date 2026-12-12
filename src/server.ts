@@ -13,7 +13,9 @@ import { webhookLogger } from './logger/webhookLogger.js';
 import { agentTools } from './tools/index.js';
 import { kalvionConfigured } from './tools/kalvion.js';
 import { memoryStore, ALERT_KINDS, AlertKind } from './memory/store.js';
-import { deliver } from './delivery.js';
+import { deliver, outboxSize } from './delivery.js';
+import { isKeepAlive } from './keepalive.js';
+import { usage } from './whatsapp/usage.js';
 import { CONFIRM_PATTERN, CANCEL_PATTERN, confirmPending, cancelPending, executedActions } from './actions/pending.js';
 import { extractMedia, isSupported, downloadMedia } from './whatsapp/media.js';
 import { startScheduler } from './scheduler.js';
@@ -148,6 +150,10 @@ app.post('/webhook', async (req: Request, res: Response) => {
       if (!val) continue;
 
       for (const statusUpdate of val.statuses || []) {
+        // Meenace must never cost money: if Meta ever bills a message, stop sending for the rest of the month (usage.ts)
+        if ((statusUpdate as any).pricing?.billable === true && usage.recordBillable()) {
+          console.error('[USAGE] Meta reported a BILLABLE message; all sending is stopped until next month:', JSON.stringify((statusUpdate as any).pricing));
+        }
         webhookLogger.log({
           direction: 'inbound',
           type: 'status',
@@ -243,6 +249,12 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
       const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta)\b/.test(t.split('\n')[0]);
       const ordered = [...missed.filter(m => isStrategy(m.text)), ...missed.filter(m => !isStrategy(m.text))];
       await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${ordered.map(m => m.text).join('\n\n')}` });
+    }
+
+    // "Keep updates on" tapped (or a bare "keep", e.g. from a phone automation): the window is renewed above; no reply
+    if (isKeepAlive(msg, text)) {
+      webhookLogger.log({ direction: 'inbound', type: 'keepalive', httpStatus: 200, durationMs: Date.now() - startTime, payload: { from: senderPhone, user: user.name }, response: { renewed: true } });
+      return;
     }
 
     let mediaParts: Array<{ mimeType: string; data: string }> = [];
@@ -374,6 +386,8 @@ app.get('/api/status', (_req: Request, res: Response) => {
     ownerConfigured: Boolean(OWNER_PHONE),
     users: allUsers().map(u => ({ name: u.name, role: u.role, window: windowManager.getWindowStatus(u.phone).isOpen })),
     ownerWindow: OWNER_PHONE ? windowManager.getWindowStatus(OWNER_PHONE) : null,
+    whatsappUsage: usage.status(),
+    outbox: outboxSize(),
     geminiModel,
     geminiModels,
     hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),

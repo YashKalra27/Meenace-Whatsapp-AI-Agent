@@ -9,7 +9,7 @@ Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side contr
 - **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Messages can be passed with `message_user`: the owner to anyone, a member to the owner only. Only the owner manages members. Any other number is logged as `ignored` and gets **no reply at all**.
 - **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, the Alpha and Beta paper bots on the Oracle server (`bots/`, controlled through kalvion-agent, the former EC2 control), and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
 - **Meenace's role in the ecosystem:** the phone-side window into Kalvion: market data, Upstox account, combined portfolio, Alpha/Beta (live paper trades, backtest record), banks, credit cards (SBI, Scapia, slice: dues, due dates, transactions), the IPO desk (with data freshness on every answer) and system health. Actions: IPO sync now, allotment checks and Upstox re-login run directly; **IPO bids, stock orders (Upstox and Groww accounts), order cancels and adding members need `CONFIRM <code>`**, typed or spoken (section 7). Option orders stay unavailable.
-- **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on. Kalvion's daily run (10:00 IST) posts the owner-only `ledger` topic (monthly ledger update) and `cards` topic (a new card statement at once, then each unpaid bill every morning until it's marked paid); members never get either. These are held when the 24-hour window is closed, and a `key` makes a newer held message replace the older one with the same key, so reminders don't pile up.
+- **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on. Kalvion's daily run (10:00 IST) posts the owner-only `ledger` topic (monthly ledger update) and `cards` topic (a new card statement at once, then each unpaid bill every morning until it's marked paid); members never get either. These are held when the 24-hour window is closed, and a `key` makes a newer held message replace the older one with the same key, so reminders don't pile up. The bots' hourly snapshots carry a key (`alpha-update`, `beta-update`), so the latest one waits instead of being dropped.
 
 History: this repo started as a generic "Claude WhatsApp agent" demo (fictional business, bookings, WhatsApp Flows, human takeover, a React dashboard). All of that was removed on 2026-11-11. If you find old references, they are stale.
 
@@ -36,7 +36,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 - **Runtime:** Node 22, TypeScript run directly with `tsx`, Express 4, ES modules (`"type": "module"`, imports end in `.js`).
 - **Model:** `@google/genai` SDK. `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) first, then `GEMINI_FALLBACK_MODELS` (default `gemini-3.1-flash-lite,gemini-3.6-flash`) when a model is over quota, overloaded or slower than its time limit (`GEMINI_LITE_TIMEOUT_MS` 12 s for lite models, `GEMINI_TIMEOUT_MS` 40 s for the others). One attempt per model (the SDK's own retries are off). **Lite first, for speed** (measured 30 Nov 2026 with the real prompt and 47 tools): flash-lite answers in ~1 s and picks the same tools, while the free tier of 3.5/3.6-flash allows only 20 requests a day per model (a message takes 2-3) and took 23-140 s a call. While the next model is also a lite one, the two are **hedged**: if the first hasn't answered within `GEMINI_HEDGE_MS` (4 s) or fails, the second starts and the first answer wins (Google's free-tier latency swings by the hour: 0.8 s vs 9 s for the same model). Voice notes are transcribed by the lite models first. On arrival each message is marked read with WhatsApp's typing indicator.
 - **Hosting (since 2026-11-28):** Docker container `meenace` on Kalvion's Oracle Always Free server, next to Kalvion, host networking, built from a copy of this repo at `~/meenace` (Kalvion repo: `deploy/oracle/meenace-compose.yml`). Meta reaches `/webhook` only, through Tailscale Funnel; the admin API is not public. Render is retired.
-- **State:** JSON files under `DATA_DIR` (`~/meenace/data` on the server, backed up nightly): `memory.json` (memories, alert settings, held messages), `reminders.json`, `conversations.json`, `windows.json`, `webhook_logs.json`.
+- **State:** JSON files under `DATA_DIR` (`~/meenace/data` on the server, backed up nightly): `memory.json` (memories, alert settings, held messages), `reminders.json`, `conversations.json`, `windows.json`, `webhook_logs.json`, `usage.json` (messages sent this month), `outbox.json` (sends being retried), `keepalive.json` (windows already asked about).
 
 ## 3. File map
 
@@ -54,7 +54,9 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/users/registry.ts` / `src/tools/users.ts` | Owner + members; owner-only `users_list`, `user_add_prepare`, `user_remove_prepare`; `message_user` (owner → anyone, member → owner) |
 | `src/tools/ledger.ts` | The owner's Ledger (owner only): `ledger_sheets`, `ledger_read`, `ledger_search`, `ledger_query` (exact counts/totals by Kalvion), `ledger_print` (sends a whole sheet itself, past the model's reply length), `ledger_edit`, `ledger_rows`, `ledger_undo`, `ledger_set_balances`. The monthly ledger update tools (`ledger_month`, `ledger_answer`, `ledger_approve`) are in `desk.ts` |
 | `src/tools/brokers.ts` | `stock_order_accounts`, `stock_order_prepare`, `stock_order_cancel_prepare` (Kalvion `/api/brokers/orders*`) |
-| `src/delivery.ts` | Sends inside WhatsApp's 24 h window, else holds (or drops stale snapshots) |
+| `src/delivery.ts` | Sends inside WhatsApp's 24 h window; a failed send goes to an outbox retried every minute; window closed → held (keyed messages: latest only) or dropped |
+| `src/keepalive.ts` | One-tap "Keep updates on" button before a window closes (free); a tap or a bare "keep" renews the window and gets no reply |
+| `src/whatsapp/usage.ts` | Monthly message count against Meta's free tier: routine stops at `WA_SOFT_CAP`, everything at `WA_HARD_CAP`, all of it if Meta reports a billable message |
 | `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders per person (one-off, daily, weekdays, weekly; IST), said back as today/tomorrow, with a record of what was sent |
 | `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses) |
 | `src/actions/pending.ts` | `CONFIRM <code>` flow (per person, 5 minutes) for bids, orders, cancels and members |
@@ -62,10 +64,10 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`): GMP 24 h ago vs now, profit per lot, retail odds (application-wise), the day's opens/closes/allotments/listings; per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
 | `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini; voice notes are transcribed first so commands can be spoken |
 | `src/conversation/store.ts` | Per-phone chat history (last 50 kept, last 20 sent to Gemini) |
-| `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendTemplate`, `markAsRead` |
+| `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendButtons`, `sendTemplate` (off: paid), `markAsRead`; 20 s timeout, retries temporary failures (network, 5xx, 429, Meta temporary codes) twice, checks the free-tier cap first |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 131 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 158 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -88,6 +90,8 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `KALVION_API_TOKEN` | for Kalvion | Must equal `KALVION_API_TOKEN` in Kalvion's `.env` |
 | `DATA_DIR` | no | Where JSON state lives. Default `./data` |
 | `NOTIFY_TOKEN` | for the bots | Shared with Kalvion's `MEENACE_NOTIFY_TOKEN`; guards `POST /internal/notify` |
+| `WA_SOFT_CAP` / `WA_HARD_CAP` | no | Messages a month (IST) before routine messages / all messages stop. Default 850 / 950, under Meta's 1,000 free |
+| `ALLOW_PAID_TEMPLATES` | no | Leave unset. `true` would let `sendTemplate` send paid template messages |
 
 Never commit real values. `.env` is git-ignored; `.env.example` lists every variable.
 
@@ -151,7 +155,13 @@ Real money is involved (Kalvion: `DRY_RUN = False` needs `allow_live_trading` on
 3. Never let live-trading switches (`DRY_RUN`, `allow_live_trading`), code upload or `kill-switch` go through without that step. Log every executed action.
 
 ### Proactive messages (alerts, daily summaries)
-Meta allows free-form messages only within **24 hours of the owner's last message** (`windowManager.isFreeformAllowed`). `src/scheduler.ts` sends reminders and IPO alerts inside that window; outside it they are **held** (`memoryStore.addMissed`) and delivered as "While you were away" before the next reply. To reach the owner outside the window an **approved template** is needed (`whatsappClient.sendTemplate`, `UTILITY` category, via WhatsApp Manager or `whatsapp_biz_create_template`); none exist yet.
+Meta allows free-form messages only within **24 hours of the person's last message** (`windowManager.isFreeformAllowed`). Inside it, `deliver()` sends; outside it messages are **held** (`memoryStore.addMissed`) and delivered as "While you were away" before the next reply.
+
+**Yash's rule (12 Dec 2026): Meenace must never cost money.** Meta pricing since 1 Oct 2026: 1,000 free service messages a month per business number, then charged (or not delivered, as no payment method is on file); every template outside the window is charged. So:
+- **No templates.** `sendTemplate` refuses unless `ALLOW_PAID_TEMPLATES=true`.
+- **Keep-alive instead** (`src/keepalive.ts`): before a window closes (3 h left, or from 21:00 when it would close overnight; 08:00-22:00 IST only; once per window; people with the `strategy` alert) Meenace sends a **"Keep updates on" button**. A tap renews the window, gets no reply. A bare `keep` (e.g. a phone automation every morning) does the same.
+- **Budget** (`src/whatsapp/usage.ts`): every sent message is counted per IST month (`GET /api/status` → `whatsappUsage`). Routine (snapshots, IPO alerts, digest) stops at 850, everything at 950, and all sending stops for the month if a status webhook ever says `billable: true`. Typical use is ~400 a month (Dec 2026).
+- **Never lose an update:** temporary failures are retried (client), then the outbox retries every minute (20 min for routine, 6 h for the rest), then it is held. The 12:30 Alpha update of 11 Dec 2026 was lost to one `fetch failed` before this.
 
 ### Change the persona
 Edit `src/agent/prompt.ts`. Keep the rules of section 6.
@@ -193,7 +203,7 @@ Admin API (needs `ADMIN_TOKEN`; reachable only on the server): `curl -H "Authori
 
 WhatsApp commands (anyone allowed): `/new` (forget the conversation; memories stay), `/memory`, `/reminders`, `/help`, `CONFIRM <code>`, `CANCEL`.
 
-**Debugging "no reply":** `GET /api/logs`. No inbound entry → Meta isn't delivering (webhook URL/verify token, account subscription, app unpublished). `ignored` → sender isn't `OWNER_PHONE`. Inbound with an error reply → Gemini (quota/key). Outbound 4xx → Meta token or 24-hour window.
+**Debugging "no reply":** `GET /api/logs`. No inbound entry → Meta isn't delivering (webhook URL/verify token, account subscription, app unpublished). `ignored` → sender isn't `OWNER_PHONE`. Inbound with an error reply → Gemini (quota/key). Outbound 4xx → Meta token or 24-hour window. `[DELIVERY] send failed` / `outbox` lines → network trouble, retried. `whatsappUsage` near the caps → routine messages paused for the month.
 
 ## 11. Conventions
 

@@ -2,8 +2,10 @@ import { reminderStore, formatIst } from './reminders/store.js';
 import { memoryStore, AlertKind } from './memory/store.js';
 import { kalvionRequest } from './tools/kalvion.js';
 import { allUsers } from './users/registry.js';
-import { deliver } from './delivery.js';
+import { deliver, runOutbox } from './delivery.js';
 import { runIpoDigest } from './ipoDigest.js';
+import { runKeepAlive } from './keepalive.js';
+import { usage, SOFT_CAP, HARD_CAP, FREE_TIER } from './whatsapp/usage.js';
 
 // Proactive messages: due reminders (to whoever set them), new IPO desk events (to each person who wants that
 // kind) and the 00:00 IST IPO digest (ipoDigest.ts). Alpha/Beta updates come from Kalvion's paper bots through /internal/notify (server.ts). See delivery.ts.
@@ -17,7 +19,7 @@ export { deliver };
 export async function runReminders(now = Date.now()) {
   for (const r of reminderStore.takeDue(now)) {
     const result = await deliver(r.phone, `⏰ *Reminder*: ${r.text}${r.repeat !== 'none' ? `\n_(repeats ${r.repeat})_` : ''}`);
-    reminderStore.recordSent(r, r.due, result === 'sent' ? 'sent' : 'held');
+    reminderStore.recordSent(r, r.due, result === 'sent' || result === 'queued' ? 'sent' : 'held');   // queued: the outbox retries it
   }
 }
 
@@ -42,8 +44,17 @@ export async function runIpoEvents() {
   for (const u of allUsers()) {
     const alerts = memoryStore.alerts(u.phone);
     const mine = fresh.filter((e: any) => alerts[e.kind as AlertKind]);
-    if (mine.length) await deliver(u.phone, formatEvents(mine));
+    if (mine.length) await deliver(u.phone, formatEvents(mine), { priority: 'routine' });
   }
+}
+
+/** Once a month, when routine messages stop at SOFT_CAP: tell the owner why the hourly updates paused. */
+export async function runUsageNote(now = Date.now()) {
+  const owner = process.env.OWNER_PHONE || '';
+  if (!owner || !usage.takeSoftNote(now)) return;
+  const u = usage.status(now);
+  await deliver(owner, `ℹ️ *Meenace message budget*: ${u.sent} WhatsApp messages sent this month. Meta gives ${FREE_TIER} a month free, so to stay free `
+    + `hourly snapshots and IPO alerts are paused until the 1st. Entries, exits, reminders and replies continue up to ${HARD_CAP}.`, { key: 'usage-note' });
 }
 
 let started = false;
@@ -55,6 +66,9 @@ export function startScheduler() {
   setInterval(guard(runIpoEvents, 'ipo events'), EVENTS_EVERY_MS);
   setTimeout(guard(runIpoEvents, 'ipo events'), 10000);
   setInterval(guard(() => runIpoDigest(), 'ipo digest'), 60 * 1000);
+  setInterval(guard(() => runOutbox(), 'outbox'), 60 * 1000);
+  setInterval(guard(() => runKeepAlive(), 'keep-alive'), 60 * 1000);
+  setInterval(guard(() => runUsageNote(), 'usage note'), 5 * 60 * 1000);
   const next = reminderStore.nextDue();
-  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min, IPO digest at 00:00; Alpha/Beta updates come from the paper bots (next reminder ${next ? formatIst(next.due) : 'none'})`);
+  console.log(`⏰ Scheduler: reminders every 30 s, IPO alerts every 3 min, IPO digest at 00:00, outbox retries and the keep-alive button every minute (free tier: routine to ${SOFT_CAP}, all to ${HARD_CAP} a month); Alpha/Beta updates come from the paper bots (next reminder ${next ? formatIst(next.due) : 'none'})`);
 }

@@ -467,6 +467,82 @@ logs = webhookLogger.getLogs(10);
 assert(/\/new/.test(logs.find(l => l.direction === 'outbound')?.payload?.text?.body || ''), '/help lists the commands');
 
 // -------------------------------------------------------------------------
+const inboundText = (body: string) => ({ from: OWNER, id: `wamid.${Math.random()}`, timestamp: '1', type: 'text', text: { body } }) as any;
+console.log('\n📋 Suite 12: Delivery That Never Loses an Update, and Never Costs Money');
+{
+  const { isTransient, retryDelays, whatsappClient } = await import('../src/whatsapp/client.js');
+  const { usage, SOFT_CAP, HARD_CAP } = await import('../src/whatsapp/usage.js');
+  const { deliver, runOutbox, outboxSize } = await import('../src/delivery.js');
+  const { nudgeDue, isKeepAlive, runKeepAlive, KEEPALIVE_ID } = await import('../src/keepalive.js');
+  const H = 3600 * 1000;
+  const ist = (d: number, h: number, mi = 0) => Date.UTC(2026, 11, d, h, mi) - 5.5 * H;
+  const outbound = () => webhookLogger.getLogs(20).filter(l => l.direction === 'outbound');
+
+  assert(isTransient(null, null) && isTransient(503, {}) && isTransient(400, { error: { code: 131000 } }), 'Network errors, 5xx and Meta temporary codes are retried');
+  assert(!isTransient(400, { error: { code: 131047 } }) && !isTransient(400, { error: { code: 100 } }), 'The 24-hour window error and bad requests are not retried');
+
+  usage.reset();
+  retryDelays.ms = [1, 1];
+  const c: any = whatsappClient;
+  const realOnce = c.sendOnce.bind(c);
+  let calls = 0;
+  c.sendOnce = async (...a: any[]) => { if (++calls === 1) throw Object.assign(new Error('fetch failed'), { transient: true }); return realOnce(...a); };
+  windowManager.recordCustomerInbound(OWNER);
+  webhookLogger.clearLogs();
+  assert(await deliver(OWNER, '⏱ *Alpha · 12:30 update*', { holdIfClosed: false }) === 'sent' && calls === 2, 'A network blip is retried and the update still goes (12:30, 11 Dec)');
+  assert(usage.status().sent === 1, 'Each sent message is counted once');
+  c.sendOnce = async () => { throw Object.assign(new Error('fetch failed'), { transient: true }); };
+  assert(await deliver(OWNER, '🔧 *Beta · Roll 1*') === 'queued' && outboxSize() === 1, 'A longer outage puts the message in the outbox');
+  c.sendOnce = realOnce;
+  webhookLogger.clearLogs();
+  await runOutbox();
+  assert(outboxSize() === 0 && /Beta · Roll 1/.test(outbound().map(l => l.payload?.text?.body).join()), 'The outbox sends it once WhatsApp answers again');
+
+  (windowManager as any).windows.set(OWNER, Date.now() - 25 * H);
+  memoryStore.takeMissed(OWNER);
+  assert(await deliver(OWNER, '⏱ *Alpha · 12:30 update*', { holdIfClosed: false }) === 'dropped', 'Window closed: a snapshot without a key is dropped');
+  assert(await deliver(OWNER, '⏱ *Alpha · 12:30 update*', { holdIfClosed: false, key: 'alpha-update' }) === 'held', 'Window closed: a keyed snapshot is held');
+  await deliver(OWNER, '⏱ *Alpha · 13:30 update*', { holdIfClosed: false, key: 'alpha-update' });
+  const held = memoryStore.takeMissed(OWNER).map(m => m.text);
+  assert(held.length === 1 && held[0].includes('13:30'), 'Only the latest snapshot waits', JSON.stringify(held));
+
+  windowManager.recordCustomerInbound(OWNER);
+  usage.reset(SOFT_CAP);
+  assert(await deliver(OWNER, 'routine', { holdIfClosed: false, key: 'r' }) === 'held', 'Past the soft cap routine messages wait instead of using the free tier');
+  assert(await deliver(OWNER, '🏁 *Beta · Target reached*') === 'sent', 'Past the soft cap entries and exits still go');
+  usage.reset(HARD_CAP);
+  assert(await deliver(OWNER, '🏁 *Beta · Target reached*') === 'held', 'At the hard cap nothing is sent (Meta free tier: 1,000 a month)');
+  usage.reset(0, 1);
+  assert(usage.blocked('important') !== null, 'A billable message reported by Meta stops all sending for the month');
+  usage.reset();
+  memoryStore.takeMissed(OWNER);
+  let refused = false;
+  try { await whatsappClient.sendTemplate({ to: OWNER, templateName: 'x', languageCode: 'en' }); } catch { refused = true; }
+  assert(refused, 'Paid templates are refused unless ALLOW_PAID_TEMPLATES=true');
+
+  assert(nudgeDue(ist(11, 12), ist(11, 14, 30)) && !nudgeDue(ist(11, 12), ist(11, 16)), 'The keep-alive asks when 3 hours or less are left');
+  assert(nudgeDue(ist(11, 21, 30), ist(12, 2)) && !nudgeDue(ist(11, 20, 30), ist(12, 2)), 'A window closing overnight is asked about from 21:00');
+  assert(!nudgeDue(ist(11, 23), ist(12, 1)) && !nudgeDue(ist(12, 7, 30), ist(12, 8, 30)) && !nudgeDue(ist(11, 21), ist(12, 9)), 'Never at night, never early');
+  const tap = { from: OWNER, id: `wamid.${Math.random()}`, timestamp: '1', type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: KEEPALIVE_ID, title: 'Keep updates on' } } };
+  assert(isKeepAlive(tap as any, 'Keep updates on') && isKeepAlive(inboundText('keep'), 'keep') && !isKeepAlive(inboundText('keep calm'), 'keep calm'), 'The button and a bare "keep" are keep-alives');
+
+  const T = ist(14, 12);
+  windowManager.recordCustomerInbound(OWNER, T - 22 * H);
+  webhookLogger.clearLogs();
+  await runKeepAlive(T);
+  const ask = outbound().find(l => l.payload?.type === 'interactive');
+  assert(Boolean(ask) && ask?.payload?.interactive?.action?.buttons?.[0]?.reply?.id === KEEPALIVE_ID, 'Two hours before the window closes, the owner gets the one-tap button');
+  webhookLogger.clearLogs();
+  await runKeepAlive(T + 10 * 60 * 1000);
+  assert(!outbound().length, 'Asked once per window');
+  windowManager.recordCustomerInbound(OWNER, Date.now() - 23 * H);
+  webhookLogger.clearLogs();
+  await handleInboundMessage(tap as any);
+  assert(windowManager.getWindowStatus(OWNER).remainingMinutes > 1430, 'A tap opens a fresh 24-hour window');
+  assert(!outbound().length && webhookLogger.getLogs(5).some(l => l.type === 'keepalive'), 'A tap gets no reply (no message spent)');
+}
+
+// -------------------------------------------------------------------------
 console.log('\n======================================================');
 console.log(`🏁 TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
 console.log('======================================================\n');

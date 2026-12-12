@@ -97,7 +97,7 @@ export interface WebhookLog {
   id: string;
   timestamp: number;
   direction: 'inbound' | 'outbound';
-  type: 'message' | 'status' | 'verification' | 'template' | 'command' | 'ignored' | 'error';
+  type: 'message' | 'status' | 'verification' | 'template' | 'command' | 'ignored' | 'keepalive' | 'error';
   httpStatus: number;
   durationMs: number;
   payload: any;

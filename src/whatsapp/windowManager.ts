@@ -46,16 +46,15 @@ export class WindowManager {
     }
   }
 
-  public recordCustomerInbound(phone: string): void {
+  public recordCustomerInbound(phone: string, at = Date.now()): void {
     const cleanPhone = phone.replace(/[^0-9]/g, '');
-    this.windows.set(cleanPhone, Date.now());
+    this.windows.set(cleanPhone, at);
     this.save();
   }
 
-  public getWindowStatus(phone: string): CustomerWindowStatus {
+  public getWindowStatus(phone: string, now = Date.now()): CustomerWindowStatus {
     const cleanPhone = phone.replace(/[^0-9]/g, '');
     const lastCustomerMessageAt = this.windows.get(cleanPhone) || 0;
-    const now = Date.now();
     const windowExpiresAt = lastCustomerMessageAt + TWENTY_FOUR_HOURS_MS;
     const isOpen = lastCustomerMessageAt > 0 && now < windowExpiresAt;
     const remainingMs = Math.max(0, windowExpiresAt - now);
