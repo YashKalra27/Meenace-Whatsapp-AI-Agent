@@ -10,8 +10,9 @@ const MAX_TEXT_LENGTH = 4096;
 const SEND_TIMEOUT_MS = 20000;
 // A network blip lost the 12:30 Alpha update on 11 Dec 2026 ("fetch failed", no retry). Retry what can pass on a retry:
 // network errors and timeouts, HTTP 5xx and 429, and Meta's temporary codes. Never the 24-hour window (131047) or bad requests.
+// 131056 = too many messages to one person in a short time (14 Dec 2026, outbox flush): a later try passes.
 const RETRY_DELAYS_MS = [3000, 10000];
-const TEMPORARY_META_CODES = new Set([1, 2, 4, 80007, 130429, 131000, 131016, 133004]);
+const TEMPORARY_META_CODES = new Set([1, 2, 4, 80007, 130429, 131000, 131016, 131056, 133004]);
 
 export function isTransient(status: number | null, data: any): boolean {
   if (status === null) return true;                                  // no HTTP answer: network error or timeout

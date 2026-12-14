@@ -357,6 +357,21 @@ app.get('/', (_req: Request, res: Response) => {
 
 // The paper bots on this server (Kalvion's bots/) post their updates here. Local only: Tailscale Funnel exposes
 // /webhook alone, and the token must match. Sent to everyone with that alert on (held or dropped per WhatsApp's window).
+// 14 Dec 2026: Meta failed every send 10:30-11:44 IST (#131000). Each notify then took longer than the bots' 15 s
+// timeout, so they re-posted every minute and 16 copies of one Beta message went out when Meta recovered. Now:
+//   - the reply comes within NOTIFY_WAIT_MS; slower sends carry on in order in the background (the outbox retries them);
+//   - the same topic + text again within NOTIFY_DEDUPE_MS is a re-post, and is not sent twice.
+export const notifyTiming = { waitMs: 5000, dedupeMs: 30 * 60 * 1000 };
+const recentNotifies = new Map<string, number>();
+let notifyChain: Promise<unknown> = Promise.resolve();
+function isRepost(topic: string, text: string, now = Date.now()): boolean {
+  for (const [k, at] of recentNotifies) if (now - at > notifyTiming.dedupeMs) recentNotifies.delete(k);
+  const k = crypto.createHash('sha256').update(`${topic}\n${text}`).digest('hex');
+  if (recentNotifies.has(k)) return true;
+  recentNotifies.set(k, now);
+  return false;
+}
+
 app.post('/internal/notify', async (req: Request, res: Response) => {
   const NOTIFY_TOKEN = process.env.NOTIFY_TOKEN || '';
   const supplied = Buffer.from(String(req.headers['x-notify-token'] || ''));
@@ -369,12 +384,23 @@ app.post('/internal/notify', async (req: Request, res: Response) => {
   const text = String(req.body?.text || '').trim();
   if (!text || !(ALERT_KINDS as readonly string[]).includes(topic)) return res.status(400).json({ error: 'topic and text required' });
   const hold = req.body?.hold !== false;
+  const key = typeof req.body?.key === 'string' ? req.body.key.slice(0, 60) : undefined;
+  if (isRepost(topic, text)) return res.json({ ok: true, duplicate: true, results: {} });
   const results: Record<string, string> = {};
-  for (const u of allUsers()) {
-    if ((topic === 'ledger' || topic === 'cards') && u.role !== 'owner') continue;   // the owner's books and bills: never anyone else's
-    if (memoryStore.alerts(u.phone)[topic]) results[u.name] = await deliver(u.phone, text, { holdIfClosed: hold, key: typeof req.body?.key === 'string' ? req.body.key.slice(0, 60) : undefined });
-  }
-  res.json({ ok: true, results });
+  const work = notifyChain.then(async () => {
+    for (const u of allUsers()) {
+      if ((topic === 'ledger' || topic === 'cards') && u.role !== 'owner') continue;   // the owner's books and bills: never anyone else's
+      if (memoryStore.alerts(u.phone)[topic]) results[u.name] = 'sending';
+    }
+    for (const u of allUsers()) {
+      if (results[u.name]) results[u.name] = await deliver(u.phone, text, { holdIfClosed: hold, key });
+    }
+  }).catch(err => console.error('[NOTIFY] delivery failed:', err));
+  notifyChain = work;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([work, new Promise(r => { timer = setTimeout(r, notifyTiming.waitMs); })]);
+  clearTimeout(timer);
+  res.json({ ok: true, results: { ...results } });   // 'sending' = still going in the background; the outbox retries failures
 });
 
 app.use('/api', requireAdmin);

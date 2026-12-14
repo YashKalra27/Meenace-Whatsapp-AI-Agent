@@ -17,7 +17,7 @@ const { agentTools, executeTool } = await import('../src/tools/index.js');
 const { kalvionGet } = await import('../src/tools/kalvion.js');
 const { istNow } = await import('../src/tools/core.js');
 const { processWithAgent, NOT_CONFIGURED_REPLY, toWhatsApp } = await import('../src/agent/gemini.js');
-const { handleInboundMessage, app } = await import('../src/server.js');
+const { handleInboundMessage, app, notifyTiming } = await import('../src/server.js');
 const { webhookLogger } = await import('../src/logger/webhookLogger.js');
 const { memoryStore } = await import('../src/memory/store.js');
 const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminders/store.js');
@@ -306,6 +306,22 @@ assert(/Beta · Roll 1/.test(webhookLogger.getLogs(5).find(l => l.direction === 
 assert((await post({ topic: 'nonsense', text: 'x' })).status === 400, 'Unknown topics are refused');
 const cres: any = await (await post({ topic: 'cards', text: '💳 *Card bill to pay*', hold: true, key: 'card-reminder' })).json();
 assert(cres?.results && Object.keys(cres.results).length === 1 && Object.values(cres.results)[0] === 'sent', 'Card bill reminders go to the owner only', JSON.stringify(cres));
+const repost: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Roll 1* at 12:05', hold: true })).json();
+assert(repost?.duplicate === true && webhookLogger.getLogs(20).filter(l => l.direction === 'outbound' && /Roll 1/.test(l.payload?.text?.body || '')).length === 1, 'A bot re-posting the same update is not sent twice (14 Dec: 16 copies)');
+{
+  const { whatsappClient } = await import('../src/whatsapp/client.js');
+  const wc: any = whatsappClient;
+  const realOnce = wc.sendOnce.bind(wc);
+  wc.sendOnce = async (...a: any[]) => { await new Promise(r => setTimeout(r, 1500)); return realOnce(...a); };
+  notifyTiming.waitMs = 200;
+  const t0 = Date.now();
+  const slow: any = await (await post({ topic: 'strategy', text: '🟢 *Beta · Condor punched in* at 11:30', hold: true })).json();
+  assert(Date.now() - t0 < 1200 && Object.values(slow?.results || {}).includes('sending'), 'A slow WhatsApp send does not keep the bot waiting past its timeout', JSON.stringify(slow));
+  await new Promise(r => setTimeout(r, 1600));
+  assert(webhookLogger.getLogs(20).some(l => l.direction === 'outbound' && /Condor punched in/.test(l.payload?.text?.body || '')), 'It still goes out in the background');
+  wc.sendOnce = realOnce;
+  notifyTiming.waitMs = 5000;
+}
 notifyServer.close();
 
 // -------------------------------------------------------------------------
@@ -497,6 +513,34 @@ console.log('\n📋 Suite 12: Delivery That Never Loses an Update, and Never Cos
   webhookLogger.clearLogs();
   await runOutbox();
   assert(outboxSize() === 0 && /Beta · Roll 1/.test(outbound().map(l => l.payload?.text?.body).join()), 'The outbox sends it once WhatsApp answers again');
+
+  const { outboxTiming } = await import('../src/delivery.js');
+  outboxTiming.gapMs = 1;
+  c.sendOnce = async () => { throw Object.assign(new Error('Meta API error (500) #131000'), { transient: true }); };
+  await deliver(OWNER, '🟢 *Beta · Condor punched in*');
+  await deliver(OWNER, '🟢 *Beta · Condor punched in*');
+  await deliver(OWNER, '⏱ *Beta · 11:30 update*', { holdIfClosed: false, key: 'beta-update' });
+  await deliver(OWNER, '⏱ *Beta · 11:30 update*', { holdIfClosed: false, key: 'beta-update' });
+  assert(outboxSize() === 2, 'During an outage each message waits in the outbox once, however often it is re-sent', String(outboxSize()));
+  let sends = 0, release: () => void = () => {};
+  const gate = new Promise<void>(r => { release = r; });
+  c.sendOnce = async (...a: any[]) => {
+    if (/12:30/.test(a[0]?.text?.body || '')) throw Object.assign(new Error('Meta API error (500) #131000'), { transient: true });
+    sends++; await gate; return realOnce(...a);
+  };
+  const run1 = runOutbox();
+  await deliver(OWNER, '⏱ *Beta · 12:30 update*', { holdIfClosed: false, key: 'beta-update' });
+  const run2 = runOutbox();                                 // the next minute's run while the first is still sending
+  release();
+  await Promise.all([run1, run2]);
+  c.sendOnce = realOnce;
+  await runOutbox();
+  const bodies = outbound().map(l => l.payload?.text?.body || '');
+  assert(bodies.filter(b => /Condor punched in/.test(b)).length === 1, 'When WhatsApp recovers each message goes once', JSON.stringify(bodies));
+  assert(!bodies.some(b => /11:30 update/.test(b)) && bodies.filter(b => /12:30 update/.test(b)).length === 1, 'A newer snapshot replaces the older one even while it is being retried', JSON.stringify(bodies));
+  assert(outboxSize() === 0, 'The outbox ends empty', String(outboxSize()));
+  c.sendOnce = realOnce;
+  webhookLogger.clearLogs();
 
   (windowManager as any).windows.set(OWNER, Date.now() - 25 * H);
   memoryStore.takeMissed(OWNER);
