@@ -70,6 +70,7 @@ export async function deliver(phone: string, text: string, opts: Opts = {}): Pro
     queueRetry(to, text, opts.key);                      // sent or queued below: an older queued copy must not follow it
     try {
       await whatsappClient.sendText({ to, body: text, priority });
+      if (opts.key) memoryStore.dropMissed(to, opts.key);
       return 'sent';
     } catch (err: any) {
       console.warn('[DELIVERY] send failed:', err.message);
@@ -104,6 +105,7 @@ export async function runOutbox(now = Date.now()) {
       first = false;
       try {
         await whatsappClient.sendText({ to: p.to, body: p.text, priority: p.priority });
+        if (p.key) memoryStore.dropMissed(p.to, p.key);
         console.log(`[DELIVERY] outbox: sent after ${p.tries + 1} tries`);
       } catch (err: any) {
         if (err instanceof QuotaError) holdOrDrop(p.to, p.text, p);

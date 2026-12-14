@@ -67,7 +67,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendButtons`, `sendTemplate` (off: paid), `markAsRead`; 20 s timeout, retries temporary failures (network, 5xx, 429, Meta temporary codes) twice, checks the free-tier cap first |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 165 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 166 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -162,7 +162,7 @@ Meta allows free-form messages only within **24 hours of the person's last messa
 - **Keep-alive instead** (`src/keepalive.ts`): before a window closes (3 h left, or from 21:00 when it would close overnight; 08:00-22:00 IST only; once per window; people with the `strategy` alert) Meenace sends a **"Keep updates on" button**. A tap renews the window, gets no reply. A bare `keep` (e.g. a phone automation every morning) does the same.
 - **Budget** (`src/whatsapp/usage.ts`): every sent message is counted per IST month (`GET /api/status` → `whatsappUsage`). Routine (snapshots, IPO alerts, digest) stops at 850, everything at 950, and all sending stops for the month if a status webhook ever says `billable: true`. Typical use is ~400 a month (Dec 2026).
 - **Never lose an update:** temporary failures are retried (client), then the outbox retries every minute (20 min for routine, 6 h for the rest), then it is held. The 12:30 Alpha update of 11 Dec 2026 was lost to one `fetch failed` before this.
-- **Never send twice** (14 Dec 2026: Meta failed every send 10:30-11:44 IST with `#131000`; each `/internal/notify` then outlasted the bots' 15 s timeout, the bots re-posted every minute, and 16 copies of one Beta message went out on recovery). `/internal/notify` answers within 5 s and keeps sending in the background, in order; the same topic + text within 30 min is a re-post and is ignored; a message is queued once per person (a newer keyed snapshot replaces the older one, even mid-retry); outbox runs never overlap and space sends 1.5 s apart (Meta's per-person burst limit, `#131056`, is retried).
+- **Never send twice** (14 Dec 2026: Meta failed every send 10:30-11:44 IST with `#131000`; each `/internal/notify` then outlasted the bots' 15 s timeout, the bots re-posted every minute, and 16 copies of one Beta message went out on recovery). `/internal/notify` answers within 5 s and keeps sending in the background, in order; the same topic + text within 30 min is a re-post and is ignored; a message is queued once per person (a newer keyed snapshot replaces the older one, even mid-retry); outbox runs never overlap and space sends 1.5 s apart (Meta's per-person burst limit, `#131056`, is retried).; a keyed snapshot that gets through clears an older held one with the same key.
 
 ### Change the persona
 Edit `src/agent/prompt.ts`. Keep the rules of section 6.
@@ -187,7 +187,7 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 
 ```bash
 npm install
-npm test            # 165 checks, temp DATA_DIR, no network except a local fake Kalvion
+npm test            # 166 checks, temp DATA_DIR, no network except a local fake Kalvion
 npm run typecheck
 npm start           # needs .env; SIMULATION_MODE=true logs instead of sending
 ```

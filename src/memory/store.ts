@@ -169,6 +169,13 @@ export class MemoryStore {
     this.save();
   }
 
+  /** A newer snapshot with this key reached them: the held older one is out of date (14 Dec 2026: Alpha 10:30 after 11:30). */
+  public dropMissed(phone: string, key: string) {
+    const p = this.profile(phone);
+    const left = p.missed.filter(m => m.key !== key);
+    if (left.length !== p.missed.length) { p.missed = left; this.save(); }
+  }
+
   public takeMissed(phone: string): Array<{ at: number; text: string }> {
     const p = this.profile(phone);
     const out = p.missed;

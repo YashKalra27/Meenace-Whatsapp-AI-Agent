@@ -540,6 +540,10 @@ console.log('\n📋 Suite 12: Delivery That Never Loses an Update, and Never Cos
   assert(!bodies.some(b => /11:30 update/.test(b)) && bodies.filter(b => /12:30 update/.test(b)).length === 1, 'A newer snapshot replaces the older one even while it is being retried', JSON.stringify(bodies));
   assert(outboxSize() === 0, 'The outbox ends empty', String(outboxSize()));
   c.sendOnce = realOnce;
+  memoryStore.takeMissed(OWNER);
+  memoryStore.addMissed(OWNER, '⏱ *Alpha · 10:30 update*', 'alpha-update');
+  await deliver(OWNER, '⏱ *Alpha · 11:30 update*', { holdIfClosed: false, key: 'alpha-update' });
+  assert(memoryStore.takeMissed(OWNER).length === 0, 'Once a newer snapshot is sent, the held older one is dropped');
   webhookLogger.clearLogs();
 
   (windowManager as any).windows.set(OWNER, Date.now() - 25 * H);
