@@ -23,8 +23,8 @@ const { memoryStore } = await import('../src/memory/store.js');
 const { reminderStore, parseIst, nextOccurrence } = await import('../src/reminders/store.js');
 const { preparePending, confirmPending } = await import('../src/actions/pending.js');
 const { isPrivateAddress, parseRss, htmlToText } = await import('../src/tools/web.js');
-const { closedLegs, findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
-const { transcriptionOrder, hedged } = await import('../src/agent/gemini.js');
+const { bidWatch, closedLegs, findIpo, freshness, nextStep } = await import('../src/tools/desk.js');
+const { transcriptionOrder, hedged, TRANSCRIBE_HINT } = await import('../src/agent/gemini.js');
 const { formatDigest, istMidnight } = await import('../src/ipoDigest.js');
 const { runIpoEvents, runReminders, formatEvents } = await import('../src/scheduler.js');
 const { memoryBlock, buildSystemPrompt } = await import('../src/agent/prompt.js');
@@ -32,6 +32,8 @@ const { addMember, removeMember, userByPhone, allUsers, normalisePhone } = await
 const { pickAccount } = await import('../src/tools/brokers.js');
 const { toolsFor } = await import('../src/tools/index.js');
 const { sheetText, show } = await import('../src/tools/ledger.js');
+const { chatContext, withoutFigures } = await import('../src/conversation/context.js');
+const { closedSpells } = await import('../src/tools/updates.js');
 
 let passed = 0;
 let failed = 0;
@@ -103,6 +105,16 @@ const IPOS = [
   { id: 11, name: 'Airpro Technology India Ltd', status: 'open', price_low: 99, price_high: 99, lot_size: 1200, gmp: 3, gmp_at: '2026-11-28', gmp_source: 'list', subscription: 0.8 },
   { id: 12, name: 'Mahanadi Coalfields', status: 'listed', price_low: 129, price_high: 136, lot_size: 110, listing: '2026-11-27', last_gmp: 0.7, listing_price: 133.15, listing_gain_pct: -2.1, quote: { symbol: 'MAHACOAL', ltp: 132.5 } }
 ];
+const bidding = { by: [] as string[], jobs: [] as any[] };
+let sauda: any[] = [];
+const TRADES = { today: '2026-12-22', month_start: '2026-12-01', bots: [
+  { name: 'Gamma', about: 'Sells options with the intraday trend.', found: true, last_check: '2026-12-22T15:30', days: [], today: { net: 3514.14, n: 1, wins: 1 }, month: { net: 3514.14, n: 1, wins: 1 }, open: { net: 500, n: 1 },
+    trades: [
+      { day: '2026-12-22', symbol: 'RELIANCE 1220 CE 29 Dec', strategy: null, side: 'sell', qty: 500, entry_t: '2026-12-22 12:05', entry: 16.8, exit_t: null, exit: null, stop: null, stop_level: 1228.8, target: null, status: 'open', mark: 15.8, why: null, net: null, open_pnl: 500 },
+      { day: '2026-12-22', symbol: 'NIFTY 25450 CE 22 Dec', strategy: null, side: 'sell', qty: 65, entry_t: '2026-12-22 09:30', entry: 59.67, exit_t: '2026-12-22 13:50', exit: 4.76, stop: null, stop_level: 25551.2, target: null, status: 'closed', mark: null, why: 'Supertrend(10,3) flip', net: 3514.14, open_pnl: null }] },
+  { name: 'Chase-X', about: 'Three rare setups.', found: true, last_check: '2026-12-22T15:35', trades: [], today: { net: 0, n: 0, wins: 0 }, month: { net: 0, n: 0, wins: 0 }, open: { net: 0, n: 0 },
+    days: [{ day: '2026-12-17', stocks: 740, market_gap: 0.06, gapped_down: 0, breakdown_note: null, biggest_drop: '-4.0% SIEMENS at 10:19', drops_turned_down: [{ sym: 'SIEMENS', at: '10:20:09', drop_pct: -4.36, vol_x: 84.8, verdict: 'drop under the minimum' }], trades: 0 }] }] };
+const BOOKS = { bots: [{ name: 'Alpha', week: { net: 0, n: 0 }, month: { net: -3207.67, n: 2 } }, { name: 'Gamma', week: { net: 3514.14, n: 1 }, month: { net: 3514.14, n: 1 } }] };
 const fakeKalvion = http.createServer((req, res) => {
   let body = '';
   req.on('data', c => (body += c));
@@ -121,9 +133,25 @@ const fakeKalvion = http.createServer((req, res) => {
     if (u.startsWith('/api/ipo/sync')) return json(200, { paired: true, last_capture: { at: nowS - 5 } });
     if (u.startsWith('/api/ipo/events')) return json(200, events);
     if (u.startsWith('/api/ipo/apply') && req.method === 'GET')
-      return json(200, { ipos: [{ ipo_id: 11, name: 'Airpro Technology India Ltd', bid_by: [], categories: [{ id: 301, label: 'Retail', price_min: 99, price_max: 99, lots: [1, 2], qty_per_lot: 1200 }] }],
-        accounts: [{ ext_id: 1, name: 'Yash K' }, { ext_id: 2, name: 'Asha Kalra' }] });
-    if (u.startsWith('/api/ipo/apply') && req.method === 'POST') return json(200, { jobs: [1] });
+      return json(200, { ipos: [{ ipo_id: 11, name: 'Airpro Technology India Ltd', bid_by: bidding.by, categories: [{ id: 301, label: 'Retail', price_min: 99, price_max: 99, lots: [1, 2], qty_per_lot: 1200 }] }],
+        accounts: [{ ext_id: 1, name: 'Yash K' }, { ext_id: 2, name: 'Asha Kalra' }], jobs: bidding.jobs });
+    if (u.startsWith('/api/ipo/apply') && req.method === 'POST') {
+      const b = JSON.parse(body);
+      bidding.jobs = b.account_ids.map((id: number) => ({ id: 100 + id, ipo_id: b.ipo_id, account_id: id, account_name: id === 1 ? 'Yash K' : 'Asha Kalra', state: 'queued', message: null }));
+      return json(200, { jobs: bidding.jobs });
+    }
+    if (u.startsWith('/api/ipo/ipos/11')) return json(200, { detail: { subscription: [{ category: 'QIB', offered: 4582939, applied: 682276280, times: 148.87 }] }, gmp_history: [], sub_history: [] });
+    if (u.startsWith('/api/ipo/sauda')) {
+      const id = Number(u.split('/')[4]);
+      if (req.method === 'GET') return json(200, { deals: sauda, totals: { expected: 0, received: 0, pending: 0, open: sauda.length } });
+      if (req.method === 'DELETE') { sauda = sauda.filter(d => d.id !== id); return json(200, { ok: true }); }
+      const b = JSON.parse(body);
+      const d = { ...b, id: id || sauda.length + 1, value: { expected: b.kind === 'shares' ? b.shares * b.rate : b.applications * b.rate, received: b.received ?? null, pending: 0, vs_listing: null } };
+      sauda = id ? sauda.map(x => (x.id === id ? d : x)) : [...sauda, d];
+      return json(200, d);
+    }
+    if (u.startsWith('/api/portfolio/paper/trades')) return json(200, TRADES);
+    if (u.startsWith('/api/portfolio/paper/books')) return json(200, BOOKS);
     if (u.startsWith('/api/portfolio/paper')) return json(200, paper);
     if (u.startsWith('/api/brokers/orders/accounts')) return json(200, { enabled: true, accounts: [
       { id: 'upstox-primary', label: 'Upstox (Dev Arora)', holder: 'Dev Arora', broker: 'upstox', can_order: true },
@@ -277,8 +305,82 @@ const posted = seen.filter(x => x.url === '/api/ipo/apply' && x.method === 'POST
 assert(posted.length === 1 && JSON.parse(posted[0].body || '{}').account_ids?.join() === '2' && JSON.parse(posted[0].body || '{}').lots === 2, 'CONFIRM <code> places exactly the prepared bid');
 await handleInboundMessage({ from: OWNER, id: 'wamid.c3', timestamp: '1', type: 'text', text: { body: `CONFIRM ${prep2.code}` } } as any);
 assert(seen.filter(x => x.url === '/api/ipo/apply' && x.method === 'POST').length === 1, 'A code works once');
+// 21 Dec 2026 (Carlsberg): one account that had already bid sank the whole request, and the result had to be asked for
+bidding.by = ['yash k'];
+bidding.jobs = [];
+const rest: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
+assert(/for Asha Kalra\. Left out, already bid: Yash K/.test(rest?.summary || ''), 'An account that has already bid is left out, and named', rest?.summary);
+bidWatch.everyMs = 40;
+webhookLogger.clearLogs();
+await handleInboundMessage({ from: OWNER, id: 'wamid.c4', timestamp: '1', type: 'text', text: { body: `CONFIRM ${rest.code}` } } as any);
+assert(JSON.parse(seen.filter(x => x.url === '/api/ipo/apply' && x.method === 'POST').at(-1)?.body || '{}').account_ids?.join() === '2', 'Only the remaining account is sent');
+bidding.jobs = bidding.jobs.map(j => ({ ...j, state: 'failed', message: 'UPI ID not found' }));
+await new Promise(res => setTimeout(res, 200));
+const outcome = webhookLogger.getLogs(20).filter(l => l.direction === 'outbound').map(l => l.payload?.text?.body || '');
+assert(outcome.some(b => /0 of 1 bid placed/.test(b) && /❌ Asha Kalra: UPI ID not found/.test(b)), "Each account's result is sent by itself after CONFIRM", outcome.join(' | '));
+bidding.by = ['yash k', 'asha kalra'];
+const nobody: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
+assert(/Nothing to place/.test(nobody?.error || '') && !nobody.code, 'Everyone has bid: nothing is prepared');
+bidding.by = [];
+bidding.jobs = [{ id: 9, ipo_id: 11, account_id: 1, state: 'sent' }];
+const inFlightBid: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
+assert(/Left out, already bid: Yash K/.test(inFlightBid?.summary || ''), 'A bid still being placed counts as already bid');
+bidding.jobs = [];
 const late = preparePending(OWNER, 'test', async () => 'ran', Date.now() - 6 * 60 * 1000);
 assert(/expired/.test(await confirmPending(OWNER, late.code)), 'An expired code does nothing');
+
+// -------------------------------------------------------------------------
+console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
+{
+  const allBots: any = await executeTool('kalvion_strategies_live', {});
+  const g = allBots?.trade_bots?.find((b: any) => b.strategy === 'Gamma');
+  assert(Array.isArray(allBots?.strategies) && /OPEN since 2026-12-22 12:05: Sold 500 RELIANCE 1220 CE 29 Dec @ 16.8, now 15.8, P&L 500/.test(g?.trades?.[0]) && /09:30\) → 4.76 \(13:50\), Supertrend\(10,3\) flip, net \+3514.14/.test(g?.trades?.[1]), '"Trade updates" includes Gamma, open and closed', JSON.stringify(g?.trades));
+  const cx: any = await executeTool('kalvion_strategies_live', { strategy: 'chase-x' });
+  assert(cx?.trade_bots?.length === 1 && cx.trade_bots[0].trades === 'No trade this month.' && /SIEMENS -4.36% at 10:20 \(drop under the minimum\)/.test(cx.trade_bots[0].what_it_checked[0]) && !cx.strategies, 'No Chase-X trade: the reasons come with it', JSON.stringify(cx));
+  assert(allBots.totals_after_charges.some((t: string) => /^Gamma: this week 3514.14 \(1 closed\)/.test(t)), 'Week and month totals come with the strategies');
+
+  const det: any = await executeTool('kalvion_ipo_detail', { ipo: 'Airpro' });
+  assert(det?.subscription_by_category?.[0]?.bid_for_crore === Math.round(682276280 * 99 / 1e5) / 100, 'QIB bids are given in ₹ crore', JSON.stringify(det?.subscription_by_category));
+
+  const fibe: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7 });
+  assert(fibe?.saved?.type === 'Shares sold' && fibe.saved.expected === 7310 && sauda[0].kind === 'shares' && sauda[0].ipo_name === 'Fibe', '"4300 shares sold @1.7 FIBE" goes into the Sauda ledger, no buy price asked', JSON.stringify(fibe));
+  const again: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7 });
+  assert(again?.already_recorded?.id === 1 && sauda.length === 1, 'Sending the same deal again does not add it twice');
+  const settled: any = await executeTool('sauda_save', { id: 1, status: 'settled', received: 7310 });
+  assert(settled?.saved?.status === 'settled' && sauda[0].shares === 4300 && sauda[0].received === 7310, 'Settling a deal keeps its other fields', JSON.stringify(sauda[0]));
+  assert(/shares were sold/.test(((await executeTool('sauda_save', { ipo: 'Fibe', kind: 'shares', rate: 1.7 })) as any)?.error || ''), 'Shares without a number asks only for the number');
+  assert(/rate per application/.test(((await executeTool('sauda_save', { ipo: 'Airpro', kind: 'kostak', applications: 2 })) as any)?.error || ''), 'A kostak without a rate asks only for the rate');
+  const gone: any = await executeTool('sauda_delete', { id: 1 });
+  assert(gone?.removed?.id === 1 && sauda.length === 0, 'A deal can be removed');
+  const member = { phone: '919800000077', name: 'Asha', role: 'member' as const };
+  assert(/Only the owner/.test(((await executeTool('sauda_list', {}, member)) as any)?.error || '') && !toolsFor(member).some(t => /^sauda_/.test(t.declaration.name || '')), 'Members never get the Sauda ledger');
+
+  const H = 3600e3, now = Date.now();
+  assert(withoutFigures('Alpha is at ₹-5,037.50 (−2.4%), Nifty 25,449') === 'Alpha is at (old figure) ((old figure)), Nifty (old figure)', 'Old replies lose their figures', withoutFigures('Alpha is at ₹-5,037.50 (−2.4%), Nifty 25,449'));
+  const push = (at: number, body: string) => ({ id: 'x', timestamp: at, direction: 'outbound' as const, type: 'message' as const, httpStatus: 200, durationMs: 1, payload: { to: OWNER, text: { body } }, response: null });
+  const past = chatContext(OWNER, [
+    { role: 'user', text: 'Add 4300 Fibe to sauda', timestamp: now - 48 * H }, { role: 'assistant', text: 'What was the buy price? Alpha is at ₹-5,037.50.', timestamp: now - 48 * H + 1000 },
+    { role: 'user', text: 'Hi', timestamp: now - H }, { role: 'assistant', text: 'Hello!', timestamp: now - H + 1000 }
+  ], [push(now - 0.5 * H, '🔧 *Beta · Roll 1* at 12:05'), push(now - H + 1000, 'Hello!'), push(now - 30 * H, 'Old push')], now);
+  assert(past.history.length === 2 && past.history[0].content === 'Hi', 'Only the last few hours are replayed as a chat');
+  assert(/They: Add 4300 Fibe/.test(past.earlier) && !/5,037/.test(past.earlier), 'Older messages are notes without figures', past.earlier);
+  assert(/Beta · Roll 1/.test(past.pushed) && !/Hello|Old push/.test(past.pushed), 'Updates pushed by itself are listed for the model', past.pushed);
+  const prompt = buildSystemPrompt({ phone: OWNER, name: 'Yash', role: 'owner' }, past);
+  assert(/EARLIER CONVERSATION \(over/.test(prompt) && /UPDATES YOU SENT BY YOURSELF/.test(prompt) && /Gamma and Delta on options/.test(prompt) && /hourly updates/.test(prompt), 'The prompt carries them, all six strategies and the mishearings');
+  assert(!/sauda_save|THE LEDGER/.test(buildSystemPrompt(member)), "A member's prompt has no Sauda or Ledger section");
+
+  const spells = closedSpells([now - 60 * H, now - 50 * H, now - 2 * H], now);
+  assert(spells.length === 1 && spells[0].from === now - 26 * H && spells[0].to === now - 2 * H, 'The hours WhatsApp was closed are worked out from their messages');
+  webhookLogger.clearLogs();
+  webhookLogger.log({ direction: 'outbound', type: 'message', httpStatus: 200, durationMs: 1, payload: { to: OWNER, text: { body: '⏱ *Alpha · 13:30*\nP&L +₹1,200' } }, response: null });
+  webhookLogger.log({ direction: 'outbound', type: 'error', httpStatus: 500, durationMs: 1, payload: { to: OWNER, text: { body: '⏱ *Alpha · 14:30*' } }, response: null, error: 'fetch failed' });
+  webhookLogger.log({ direction: 'outbound', type: 'message', httpStatus: 200, durationMs: 1, payload: { to: '919800000077', text: { body: 'not yours' } }, response: null });
+  memoryStore.addMissed(OWNER, '*Beta · 14:30* snapshot', 'beta');
+  const ups: any = await executeTool('my_updates', { hours: 12 });
+  assert(ups?.sent_by_itself?.length === 1 && /Alpha · 13:30 · P&L/.test(ups.sent_by_itself[0]) && ups.failed_attempts?.count === 1 && /fetch failed/.test(ups.failed_attempts.why), '"Where are my updates?" lists what went and what failed, only theirs', JSON.stringify(ups));
+  assert(/Beta · 14:30/.test(ups.held_until_they_write[0]) && memoryStore.takeMissed(OWNER).length === 1, 'Held updates are shown without being used up');
+  assert(/Meenace/.test(TRANSCRIBE_HINT) && /hourly/.test(TRANSCRIBE_HINT), 'Voice notes are transcribed with our own names in mind');
+}
 
 // -------------------------------------------------------------------------
 console.log('\n📋 Suite 5d: IPO Alerts');

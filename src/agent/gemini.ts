@@ -91,6 +91,8 @@ export async function processWithAgent(params: {
   user?: ToolContext & { relation?: string };
   conversationHistory?: Array<{ role: 'user' | 'assistant'; content: string }>;
   media?: Array<{ mimeType: string; data: string }>;
+  earlier?: string;                          // notes for the prompt from conversation/context.ts
+  pushed?: string;
 }): Promise<{ reply: string; toolsUsed: string[]; reasoningTrace?: string; model?: string }> {
   const toolsUsed: string[] = [];
   const user = params.user || ownerContext();
@@ -108,7 +110,7 @@ export async function processWithAgent(params: {
   contents.push({ role: 'user', parts: userParts });
 
   const config = {
-    systemInstruction: buildSystemPrompt(user),
+    systemInstruction: buildSystemPrompt(user, { earlier: params.earlier, pushed: params.pushed }),
     tools: [{ functionDeclarations: toolsFor(user).map(t => t.declaration) }],
     maxOutputTokens: 8192,
     // Some reasoning before answering: with none, the lite models agree with a leading question even when the
@@ -178,6 +180,9 @@ export async function processWithAgent(params: {
 // A voice note as text, before anything else sees it: so "CONFIRM 1234" can be said aloud (matched outside the
 // model like a typed one), and the chat history keeps what was said. The lite (fast) models first: it's plain transcription.
 export const transcriptionOrder = (models: string[]) => [...models.filter(m => /lite/.test(m)), ...models.filter(m => !/lite/.test(m))];
+// Names the speech model doesn't know: "Hi Meenace" came out as "Hi, my name is" and "Minnie" (16 Dec 2026)
+export const TRANSCRIBE_HINT = 'The speaker is talking to an assistant called Meenace (say "MEE-nus"; never write "Minnie", "menace" or "my name is" for it). ' +
+  'Words they often use: Kalvion, Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter, Financer, hourly update, Nifty, Reliance, sauda, kostak, GMP, IPO, QIB, retail, lot, allotment, Ledger, Upstox, Groww. Prefer these when the sound fits. ';
 export async function transcribeAudio(media: { mimeType: string; data: string }): Promise<string | null> {
   if (!gemini) return null;
   const order = transcriptionOrder(geminiModels);
@@ -187,7 +192,7 @@ export async function transcribeAudio(media: { mimeType: string; data: string })
         model,
         contents: [{ role: 'user', parts: [
           { inlineData: { mimeType: media.mimeType, data: media.data } },
-          { text: 'Transcribe this voice note exactly as spoken, in its own language and script (Hindi in Devanagari, English or Hinglish in Latin letters). Write every number as digits (e.g. "confirm 7 6 4 9" or "confirm seven six four nine" becomes "confirm 7649"). Output only the transcript.' }
+          { text: TRANSCRIBE_HINT + 'Transcribe this voice note exactly as spoken, in its own language and script (Hindi in Devanagari, English or Hinglish in Latin letters). Write every number as digits (e.g. "confirm 7 6 4 9" or "confirm seven six four nine" becomes "confirm 7649"). Output only the transcript.' }
         ] }],
         config: { maxOutputTokens: 1024, httpOptions: { timeout: timeoutFor(model) } }
       });

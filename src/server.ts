@@ -9,6 +9,7 @@ import { processWithAgent, geminiModel, geminiModels, transcribeAudio } from './
 import { whatsappClient } from './whatsapp/client.js';
 import { windowManager } from './whatsapp/windowManager.js';
 import { conversationStore } from './conversation/store.js';
+import { chatContext } from './conversation/context.js';
 import { webhookLogger } from './logger/webhookLogger.js';
 import { agentTools } from './tools/index.js';
 import { kalvionConfigured } from './tools/kalvion.js';
@@ -35,9 +36,6 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 // Meenace answers only this number (digits only, country code first, e.g. 919876543210)
 const OWNER_PHONE = (process.env.OWNER_PHONE || '').replace(/[^0-9]/g, '');
 const OWNER_NAME = process.env.OWNER_NAME || 'Yash';
-// Messages of history sent to Gemini with each new message
-const HISTORY_MESSAGES = 20;
-
 const HELP_TEXT = `*Meenace commands*
 • /new: fresh conversation (I still remember what you've told me about yourself)
 • /memory: what I remember about you
@@ -45,7 +43,7 @@ const HELP_TEXT = `*Meenace commands*
 • /help: this list
 • CONFIRM <code> / CANCEL: approve or drop a pending IPO bid or stock order (typed or spoken)
 
-Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, portfolio and stock orders, Alpha and Beta (with hourly updates and every adjustment), banks, Upstox and the market. I can also set reminders and remember what you like.`;
+Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, your sauda deals, portfolio and stock orders, every paper strategy (Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter), banks, Upstox and the market. If an update seems missing, ask "where are my updates?" and I'll check what was sent. I can also set reminders and remember what you like.`;
 
 // Meta sometimes delivers the same message twice; each is answered once
 const seenMessageIds: string[] = [];
@@ -295,7 +293,7 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
         type: 'command',
         httpStatus: 200,
         durationMs: Date.now() - startTime,
-        payload: { command: CONFIRM_PATTERN.test(text) ? 'CONFIRM ****' : text.slice(0, 40) },
+        payload: { from: senderPhone, command: CONFIRM_PATTERN.test(text) ? 'CONFIRM ****' : text.slice(0, 40) },
         response: { handled: true }
       });
       return;
@@ -307,16 +305,15 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
     }
 
     const historyText = spoken ? `🎤 ${text}` : media ? `[Sent ${MEDIA_LABEL[media.kind] || 'a file'}${media.filename ? ` "${media.filename}"` : ''}]${text ? ` ${text}` : ''}` : text;
-    const history = conversationStore.recent(senderPhone, HISTORY_MESSAGES).map(m => ({
-      role: m.role,
-      content: m.text
-    }));
+    const past = chatContext(senderPhone, conversationStore.recent(senderPhone, 50), webhookLogger.getLogs(500));
     conversationStore.append(senderPhone, 'user', historyText);
 
     const { reply, toolsUsed, reasoningTrace, model } = await processWithAgent({
       incomingText: spoken ? `(voice note) ${text}` : text || (media?.kind === 'audio' ? '(voice note)' : ''),
       user,
-      conversationHistory: history,
+      conversationHistory: past.history,
+      earlier: past.earlier,
+      pushed: past.pushed,
       media: mediaParts
     });
 

@@ -176,6 +176,11 @@ export class MemoryStore {
     if (left.length !== p.missed.length) { p.missed = left; this.save(); }
   }
 
+  /** What is being held for them, without taking it. */
+  public peekMissed(phone: string): Array<{ at: number; text: string }> {
+    return this.profile(phone).missed.map(m => ({ at: m.at, text: m.text }));
+  }
+
   public takeMissed(phone: string): Array<{ at: number; text: string }> {
     const p = this.profile(phone);
     const out = p.missed;

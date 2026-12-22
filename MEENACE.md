@@ -63,11 +63,14 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/scheduler.ts` | Sends due reminders (to whoever set them) and new IPO events (per person's alert settings) |
 | `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`): GMP 24 h ago vs now, profit per lot, retail odds (application-wise), the day's opens/closes/allotments/listings; per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
 | `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini; voice notes are transcribed first so commands can be spoken |
-| `src/conversation/store.ts` | Per-phone chat history (last 50 kept, last 20 sent to Gemini) |
+| `src/conversation/store.ts` | Per-phone chat history (last 50 kept) |
+| `src/conversation/context.ts` | What the model sees of the past: the last 3 hours as a chat; older messages as dated notes **without their figures** (old numbers used to be repeated as current); and the updates Meenace pushed by itself in the last 12 hours |
+| `src/tools/updates.ts` | `my_updates`: what was sent, failed, is being held, and when WhatsApp's window was closed. Answers "where are my updates?" from the log |
+| `src/tools/sauda.ts` | The Sauda ledger (owner only; Kalvion › IPOs › Sauda ledger, **not** the Ledger spreadsheet): `sauda_list`, `sauda_save` (add, change, settle; the same deal twice is not added twice), `sauda_delete` |
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendButtons`, `sendTemplate` (off: paid), `markAsRead`; 20 s timeout, retries temporary failures (network, 5xx, 429, Meta temporary codes) twice, checks the free-tier cap first |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 171 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 197 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -120,12 +123,15 @@ Kalvion's own rule applies: *bind to 127.0.0.1 unless `KALVION_API_TOKEN` is set
 | `kalvion_ipo_list` / `_applications` / `_allotments` | `/api/ipo/list`, `/applications`, `/allotments` |
 | `ipo_daily_digest`, the 00:00 digest | `/api/ipo/digest?at=<epoch>` |
 | `kalvion_credit_cards` | `/api/banks/cards`, `/api/banks/cards/transactions` |
+| `kalvion_strategies_live` | `/api/portfolio/paper` (Alpha, Beta, Delta cycles), `/api/portfolio/paper/trades` (Gamma, Chase-X, Result-Hunter trade by trade, with what was checked on quiet days), `/api/portfolio/paper/books` (week and month totals) |
+| `sauda_*` (owner) | `/api/ipo/sauda`: `GET`, `POST`, `PUT /{id}` (whole deal), `DELETE /{id}` |
+| `kalvion_ipo_apply_prepare` | `GET` and `POST /api/ipo/apply`: accounts that already bid are left out; after CONFIRM the jobs are watched for up to 5 minutes and each account's result is sent |
 | `financer` (owner) | `/api/financer`: margin blocked, cover, money to add, holdings, next session |
 | `financer_funds` (owner) | `POST /api/financer/funds`: records money put in (or, negative, taken out) |
 | `card_mark_paid` (owner) | `POST /api/banks/cards/{card}/paid` or `/api/banks/cards/statements/{id}/paid`; undo `DELETE` |
 | `ledger_*` (owner only) | `/api/banks/ledger/sheets`, `read`, `search`, `query`, `cells`, `rows`, `undo`, `month`, `month/answers`, `month/balances`, `month/approve` |
 
-Other Kalvion endpoints worth knowing for new tools: `/api/market/candles?key&interval&days`, `/api/options/expiries`, `/api/options/contracts?expiry=`, `/api/builder/chain`, `/api/market/live-chain`, `POST /api/backtests`, `POST /api/sweeps`, `/api/jobs/{id}`, `/api/ipo/sauda`. The EC2 agent (via `/api/remote/{host}/…` → `/v1/…`): `bots/{name}`, `bots/{name}/logs`, `bots/{name}/config`, `bots/{name}/tradebook`, `audit`, and the **mutating** `bots/{name}/{start|stop|restart}`, `kill-switch`, `bots/{name}/config` (PUT), `bots/{name}/code` (PUT), `bots/{name}/rollback`, `token/refresh`, `git/pull`.
+Other Kalvion endpoints worth knowing for new tools: `/api/market/candles?key&interval&days`, `/api/options/expiries`, `/api/options/contracts?expiry=`, `/api/builder/chain`, `/api/market/live-chain`, `POST /api/backtests`, `POST /api/sweeps`, `/api/jobs/{id}`. The EC2 agent (via `/api/remote/{host}/…` → `/v1/…`): `bots/{name}`, `bots/{name}/logs`, `bots/{name}/config`, `bots/{name}/tradebook`, `audit`, and the **mutating** `bots/{name}/{start|stop|restart}`, `kill-switch`, `bots/{name}/config` (PUT), `bots/{name}/code` (PUT), `bots/{name}/rollback`, `token/refresh`, `git/pull`.
 
 If you change a Kalvion route, update the matching tool here and this table.
 
@@ -189,7 +195,7 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 
 ```bash
 npm install
-npm test            # 171 checks, temp DATA_DIR, no network except a local fake Kalvion
+npm test            # 197 checks, temp DATA_DIR, no network except a local fake Kalvion
 npm run typecheck
 npm start           # needs .env; SIMULATION_MODE=true logs instead of sending
 ```

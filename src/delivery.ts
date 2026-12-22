@@ -122,3 +122,4 @@ export async function runOutbox(now = Date.now()) {
 }
 
 export const outboxSize = () => outbox.length;
+export const outboxFor = (phone: string) => outbox.filter(p => p.to === phone.replace(/[^0-9]/g, '')).map(p => ({ text: p.text, at: p.at, tries: p.tries }));

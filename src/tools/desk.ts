@@ -3,6 +3,8 @@ import { kalvionRequest } from './kalvion.js';
 import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
 import { fetchDigest, formatDigest } from '../ipoDigest.js';
 import { memoryStore } from '../memory/store.js';
+import { conversationStore } from '../conversation/store.js';
+import { deliver } from '../delivery.js';
 
 // Kalvion's IPO desk, portfolio, strategies, banks and health, summarised for WhatsApp (Kalvion's raw replies
 // are tens of kilobytes). Every IPO answer carries how fresh the data is, because it only moves while the
@@ -52,6 +54,59 @@ export function financerView(d: any) {
     money_put_in: d.funds, worth_now: d.total, gain: d.gain, today: d.day, next_niftybees_step_below_nifty: d.next_niftybees_below,
     next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add } : undefined
   };
+}
+
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+/** Gamma, Chase-X and Result-Hunter: bots that keep a trade book. Their trades in words, and for a quiet Chase-X its reasons. */
+export function tradeBot(b: any) {
+  const at = (t: string | null, day: string) => (t ? (t.slice(0, 10) === day ? t.slice(11, 16) : t) : '');
+  const trade = (t: any) => {
+    const qty = `${t.side === 'sell' ? 'Sold' : 'Bought'} ${t.qty} ${t.symbol}${t.strategy ? ` (${t.strategy})` : ''}`;
+    return t.status === 'open'
+      ? `OPEN since ${t.entry_t}: ${qty} @ ${t.entry}, now ${t.mark ?? 'unpriced'}, P&L ${t.open_pnl ?? 'unknown'} before charges${t.stop_level != null ? `, stop if ${String(t.symbol).split(' ')[0]} reaches ${t.stop_level}` : t.stop != null ? `, stop ${t.stop}` : ''}${t.target ? `, target ${t.target}` : ''}`
+      : `${t.day}: ${qty} @ ${t.entry} (${at(t.entry_t, t.day)}) → ${t.exit} (${at(t.exit_t, t.day)}), ${t.why}, net ${t.net > 0 ? '+' : ''}${t.net}`;
+  };
+  const checked = b.name === 'Chase-X' ? (b.days || []).slice(0, 7).map((d: any) =>
+    `${d.day}: ${d.stocks} stocks; market gap ${d.market_gap}% (needs 1%); ` +
+    `${d.gapped_down ? `gapped down: ${d.breakdown_note || d.gapped_down}` : 'no stock gapped down 4%'}; ` +
+    `${d.drops_turned_down?.length ? `sudden falls turned down: ${d.drops_turned_down.map((c: any) => `${c.sym} ${c.drop_pct}% at ${String(c.at).slice(0, 5)} (${c.verdict})`).join(', ')}` : `biggest sudden fall ${d.biggest_drop ?? 'none'} (needs 4.5% after 10:00 on 3x-25x volume)`}; trades ${d.trades}`)
+    : b.name === 'Result-Hunter' ? (b.days || []).slice(0, 7).map((d: any) => `${d.day}: ${d.results ?? 0} stocks with results in the news, ${d.gapped ?? 0} gapped up 7%, bought ${d.bought || 'none'}`) : undefined;
+  return {
+    strategy: b.name, how_it_trades: b.about, bot_last_wrote: b.last_check,
+    today: b.today, this_month: b.month, open_now: b.open,
+    trades: b.trades.length ? b.trades.slice(0, 15).map(trade) : 'No trade this month.',
+    what_it_checked: checked?.length ? checked : undefined
+  };
+}
+
+/** ₹ crore of an IPO category: what was offered and what was bid for, at the top of the price band. */
+export function categoryCrores(rows: any, price: number | null | undefined) {
+  if (!Array.isArray(rows)) return rows;
+  const cr = (shares: any) => (price && Number(shares) ? Math.round((Number(shares) * price) / 1e5) / 100 : undefined);
+  return rows.map((c: any) => ({ ...c, offered_crore: cr(c.offered), bid_for_crore: cr(c.applied) }));
+}
+
+// After a confirmed bid the result is sent by itself (21 Dec 2026: "ask me for your bids in a minute").
+export const bidWatch = { everyMs: 10_000, forMs: 5 * 60_000 };
+const BID_DONE = new Set(['placed', 'failed']);
+export function bidResult(ipo: string, jobs: any[]): string {
+  const line = (j: any) => j.state === 'placed' ? `✅ ${j.account_name}: placed` : j.state === 'failed' ? `❌ ${j.account_name}: ${j.message || 'failed'}` : `⏳ ${j.account_name}: no answer from IPO Premium yet`;
+  const placed = jobs.filter(j => j.state === 'placed').length;
+  return `📝 *${ipo}*: ${placed} of ${jobs.length} bid${jobs.length === 1 ? '' : 's'} placed\n${jobs.map(line).join('\n')}${placed ? '\n\nApprove the UPI mandates to complete them.' : ''}`;
+}
+async function watchBids(phone: string, ipo: string, ids: Set<number>, until: number) {
+  let last: any[] = [];
+  while (Date.now() < until) {
+    await new Promise(r => { setTimeout(r, bidWatch.everyMs).unref?.(); });
+    const r = await kalvionRequest('GET', '/api/ipo/apply');
+    if (!r.ok) continue;
+    last = (r.data.jobs || []).filter((j: any) => ids.has(j.id));
+    if (last.length === ids.size && last.every(j => BID_DONE.has(j.state))) break;
+  }
+  const text = last.length ? bidResult(ipo, last) : `⏳ *${ipo}*: IPO Premium hasn't answered yet. Ask me for your bids in a few minutes.`;
+  conversationStore.append(phone, 'assistant', text);
+  await deliver(phone, text);
 }
 
 export function freshness(status: any, now = Date.now()) {
@@ -184,7 +239,8 @@ export const deskTools: AgentTool[] = [
         data_freshness: freshness(got.status),
         ipo: row.status === 'listed' ? { ...briefIpo(row), ...briefListed(row) } : briefIpo(row),
         lead_managers: row.lead_managers,
-        subscription_by_category: det.subscription,
+        subscription_by_category: categoryCrores(det.subscription, row.price_high),
+        crore_note: 'offered_crore and bid_for_crore are ₹ crore at the top of the price band: use them for "how many crores did QIBs apply for".',
         gmp_history: (d.data.gmp_history || []).slice(-15),
         subscription_history: (d.data.sub_history || []).slice(-8).map((s: any) => ({ at: istStamp(s.at), times: s.times })),
         about: typeof det.about === 'string' ? det.about.slice(0, 1500) : undefined,
@@ -318,20 +374,29 @@ export const deskTools: AgentTool[] = [
       const cat = args.category ? cats.find(c => c.label.toLowerCase().includes(String(args.category).toLowerCase())) : cats[0];
       if (!cat) return { error: 'Unknown category.', categories: cats.map(c => c.label) };
       const wanted: string[] = (args.accounts || []).map((a: any) => String(a).toLowerCase().trim());
-      const accounts = wanted.includes('all') ? v.data.accounts : v.data.accounts.filter((a: any) => wanted.some(w => a.name.toLowerCase().includes(w)));
-      if (!accounts.length) return { error: 'No matching family accounts.', accounts: v.data.accounts.map((a: any) => a.name) };
+      const asked = wanted.includes('all') ? v.data.accounts : v.data.accounts.filter((a: any) => wanted.some(w => a.name.toLowerCase().includes(w)));
+      if (!asked.length) return { error: 'No matching family accounts.', accounts: v.data.accounts.map((a: any) => a.name) };
+      // Kalvion refuses the whole request when one account has already bid (Carlsberg, 21 Dec 2026): leave those out and say so
+      const bidBy = new Set((row.bid_by || []).map((n: any) => String(n).toLowerCase()));
+      const busy = new Set((v.data.jobs || []).filter((j: any) => j.ipo_id === row.ipo_id && ['queued', 'sent', 'placed'].includes(j.state)).map((j: any) => j.account_id));
+      const done = asked.filter((a: any) => bidBy.has(a.name.toLowerCase()) || busy.has(a.ext_id));
+      const accounts = asked.filter((a: any) => !done.includes(a));
+      if (!accounts.length) return { error: `Nothing to place: ${done.map((a: any) => a.name).join(', ')} already bid in ${row.name}.` };
       const lots = Math.round(Number(args.lots));
       const price = Number(args.price) || cat.price_max;
       const qty = lots * (cat.qty_per_lot || 0);
       const summary =
         `Bid in *${row.name}* (${cat.label}): *${lots} lot${lots > 1 ? 's' : ''}* (${qty} shares) at ₹${price} = *₹${Math.round(qty * price).toLocaleString('en-IN')}* per account, ` +
         `for ${accounts.map((a: any) => a.name).join(', ')}` +
-        (row.bid_by?.length ? `. Already bid: ${row.bid_by.join(', ')}` : '');
+        `${accounts.length > 1 ? ` (${accounts.length} accounts, *${inr(qty * price * accounts.length)}* in all)` : ''}` +
+        (done.length ? `. Left out, already bid: ${done.map((a: any) => a.name).join(', ')}` : '');
       const body = { ipo_id: row.ipo_id, category_id: cat.id, account_ids: accounts.map((a: any) => a.ext_id), lots, price };
       const action = preparePending(ctx.phone, summary, async () => {
         const r = await kalvionRequest('POST', '/api/ipo/apply', { body });
         if (!r.ok) return `❌ Not placed. ${r.detail || r.error}`;
-        return `✅ Sent to IPO Premium: ${summary}. The browser submits it now; ask me for your bids in a minute to see the result.`;
+        const mine = (r.data?.jobs || []).filter((j: any) => j.ipo_id === row.ipo_id && body.account_ids.includes(j.account_id) && !BID_DONE.has(j.state));
+        if (mine.length) watchBids(ctx.phone, row.name, new Set(mine.map((j: any) => j.id)), Date.now() + bidWatch.forMs).catch(err => console.warn('[BIDS] watch failed:', err.message));
+        return `✅ Sent to IPO Premium: ${summary}. ${mine.length ? "It is being submitted now; I'll message you each account's result." : 'Ask me for your bids in a minute to see the result.'}`;
       });
       return {
         needs_confirmation: true,
@@ -382,12 +447,19 @@ export const deskTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_strategies_live',
-      description: "This week's mock (paper) trades of the Alpha and Beta option strategies, run by their rule engines: status, P&L, credit, target, open legs, closed legs with entry and exit prices and the P&L each one booked, latest events, next entry. When showing a position, list its closed legs as well as its open ones.",
-      parametersJsonSchema: noParams
+      description: "Every paper (mock) strategy, live: Alpha, Beta and Delta (option cycles: status, P&L, credit, target, open legs, closed legs with what each booked, latest events, next entry) and Gamma, Chase-X and Result-Hunter (trade by trade: entry, exit, reason, net; what is open; and for a day with no trade, what was checked and why nothing was bought), plus each bot's total this week and this month. Use for \"how are my trades\", \"trade updates\", \"status of Gamma\", \"why no Chase-X trade\", \"how much did we make this month\". Pass strategy when one is asked about. When showing a position, list its closed legs as well as its open ones.",
+      parametersJsonSchema: { type: 'object', properties: { strategy: { type: 'string', enum: ['alpha', 'beta', 'delta', 'gamma', 'chase-x', 'result-hunter'], description: 'Only this one. Leave out for all of them.' } } }
     },
-    run: async () => {
-      const r = await kalvionRequest('GET', '/api/portfolio/paper', { timeoutMs: 90000 });
-      if (!r.ok) return fail(r);
+    run: async args => {
+      const only = String(args.strategy || '').toLowerCase();
+      const wanted = (name: string) => !only || name.toLowerCase() === only;
+      const cycles = !only || ['alpha', 'beta', 'delta'].includes(only), books = !only || !cycles;
+      const [r, t, b] = await Promise.all([
+        cycles ? kalvionRequest('GET', '/api/portfolio/paper', { timeoutMs: 90000 }) : null,
+        books ? kalvionRequest('GET', '/api/portfolio/paper/trades', { timeoutMs: 30000 }) : null,
+        kalvionRequest('GET', '/api/portfolio/paper/books', { timeoutMs: 30000 })
+      ]);
+      if (r && !r.ok && (!t || !t.ok)) return fail(r);
       const pos = (p: any) => p && ({
         expiry: p.expiry, status: p.status, entered: p.entry_t, pnl: p.status === 'closed' ? p.result?.pnl : p.pnl,
         net_after_charges: p.result?.net, credit: round(p.credit, 0), target: p.target, exit_rule: p.exit_rule,
@@ -400,9 +472,12 @@ export const deskTools: AgentTool[] = [
         data_pending_for: p.pending_days?.length ? p.pending_days : undefined
       });
       return {
-        prices_through: r.data.data_through,
-        market_open: r.data.market_open,
-        strategies: r.data.strategies.map((s: any) => ({ strategy: s.strategy, what_happens_next: nextStep(s), this_week: pos(s.current), last_cycle: s.current ? undefined : pos(s.previous), following_cycle: s.next && { entry: s.next.entry_t, expiry: s.next.expiry } })),
+        prices_through: r?.ok ? r.data.data_through : undefined,
+        market_open: r?.ok ? r.data.market_open : undefined,
+        totals_after_charges: b.ok ? b.data.bots.filter((x: any) => wanted(x.name)).map((x: any) => `${x.name}: this week ${x.week.net} (${x.week.n} closed), this month ${x.month.net} (${x.month.n} closed)`) : `The bots' books could not be read: ${b.error}`,
+        strategies_error: r && !r.ok ? fail(r) : undefined,
+        trade_bots: t ? (t.ok ? t.data.bots.filter((x: any) => wanted(x.name)).map(tradeBot) : fail(t)) : undefined,
+        strategies: r?.ok && r.data.strategies.filter((s: any) => wanted(s.strategy)).map((s: any) => ({ strategy: s.strategy, what_happens_next: nextStep(s), this_week: pos(s.current), last_cycle: s.current ? undefined : pos(s.previous), following_cycle: s.next && { entry: s.next.entry_t, expiry: s.next.expiry } })),
         note: 'Mock trades, not real orders.'
       };
     }

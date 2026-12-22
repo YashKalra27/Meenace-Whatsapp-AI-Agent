@@ -170,7 +170,7 @@ export const kalvionTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_bot_hosts',
-      description: 'The EC2 hosts running kalvion-agent that Kalvion is configured to control.',
+      description: 'The servers running kalvion-agent that Kalvion controls (the Oracle server the paper bots run on). For what a strategy traded or made, use kalvion_strategies_live instead.',
       parametersJsonSchema: noParams
     },
     run: () => kalvionGet('/api/remote/hosts')
@@ -179,7 +179,7 @@ export const kalvionTools: AgentTool[] = [
     declaration: {
       name: 'kalvion_bots',
       description:
-        'State of every trading bot (proto1..proto9) on one EC2 host: running or stopped, dry-run or live. Get host names from kalvion_bot_hosts.',
+        'Is each trading bot process (Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter…) on one server running or stopped, paper or live. Not its trades: those are in kalvion_strategies_live. Get host names from kalvion_bot_hosts.',
       parametersJsonSchema: {
         type: 'object',
         properties: { host: { type: 'string', description: 'Host name from kalvion_bot_hosts.' } },

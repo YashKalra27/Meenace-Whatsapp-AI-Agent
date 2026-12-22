@@ -60,7 +60,7 @@ export async function runKeepAlive(now = Date.now()) {
     try {
       await whatsappClient.sendButtons({
         to: phone,
-        body: `🔔 WhatsApp lets me message you only for 24 hours after your last message. This chat window closes at *${istClock(w.windowExpiresAt)}*.\n\nTap the button to keep Alpha/Beta and other updates coming for another 24 hours. No reply needed.`,
+        body: `🔔 WhatsApp lets me message you only for 24 hours after your last message. This chat window closes at *${istClock(w.windowExpiresAt)}*.\n\nTap the button to keep the strategy, IPO and other updates coming for another 24 hours. No reply needed.`,
         buttons: [{ id: KEEPALIVE_ID, title: 'Keep updates on' }]
       });
       asked[phone] = w.lastCustomerMessageAt;              // only once it went: a failed send is tried again next minute
