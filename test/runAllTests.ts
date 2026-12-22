@@ -326,6 +326,15 @@ bidding.jobs = [{ id: 9, ipo_id: 11, account_id: 1, state: 'sent' }];
 const inFlightBid: any = await executeTool('kalvion_ipo_apply_prepare', { ipo: 'Airpro', accounts: ['all'], lots: 1 });
 assert(/Left out, already bid: Yash K/.test(inFlightBid?.summary || ''), 'A bid still being placed counts as already bid');
 bidding.jobs = [];
+{
+  const ran: string[] = [];
+  const act = (n: string, slot: string) => preparePending(OWNER, n, async () => { ran.push(n); return n; }, Date.now(), slot);
+  const a = act('ipo A', 'ipo:1'), b = act('ipo B', 'ipo:2');
+  assert(await confirmPending(OWNER, a.code) === 'ipo A' && await confirmPending(OWNER, b.code) === 'ipo B', 'Bids in two IPOs can both be confirmed, each with its code');
+  const v1 = act('1 lot', 'ipo:1'), v2 = act('2 lots', 'ipo:1');
+  assert(v1.code === v2.code || /doesn't match/.test(await confirmPending(OWNER, v1.code)), 'A newer version of the same bid replaces the older one');
+  assert(await confirmPending(OWNER, v2.code) === '2 lots' && ran.join() === 'ipo A,ipo B,2 lots', 'and only the newer one runs');
+}
 const late = preparePending(OWNER, 'test', async () => 'ran', Date.now() - 6 * 60 * 1000);
 assert(/expired/.test(await confirmPending(OWNER, late.code)), 'An expired code does nothing');
 

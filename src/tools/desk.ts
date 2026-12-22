@@ -397,7 +397,7 @@ export const deskTools: AgentTool[] = [
         const mine = (r.data?.jobs || []).filter((j: any) => j.ipo_id === row.ipo_id && body.account_ids.includes(j.account_id) && !BID_DONE.has(j.state));
         if (mine.length) watchBids(ctx.phone, row.name, new Set(mine.map((j: any) => j.id)), Date.now() + bidWatch.forMs).catch(err => console.warn('[BIDS] watch failed:', err.message));
         return `✅ Sent to IPO Premium: ${summary}. ${mine.length ? "It is being submitted now; I'll message you each account's result." : 'Ask me for your bids in a minute to see the result.'}`;
-      });
+      }, Date.now(), `ipo:${row.ipo_id}`);
       return {
         needs_confirmation: true,
         code: action.code,

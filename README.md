@@ -13,7 +13,7 @@ Meenace is a private WhatsApp assistant for **[Kalvion](https://github.com/YashK
 ```bash
 npm install
 cp .env.example .env   # fill in the values (MEENACE.md §4)
-npm test               # 197 checks
+npm test               # 200 checks
 npm start              # http://localhost:3000
 ```
 

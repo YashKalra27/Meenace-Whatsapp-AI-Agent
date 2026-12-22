@@ -8,21 +8,25 @@ export const CONFIRM_TTL_MS = 5 * 60 * 1000;
 export interface PendingAction {
   code: string;
   phone: string;
+  slot: string;
   summary: string;
   created: number;
   expires: number;
   execute: () => Promise<string>;
 }
 
-const pending = new Map<string, PendingAction>();
+const pending = new Map<string, PendingAction[]>();
 const executed: Array<{ at: number; phone: string; code: string; summary: string; result: string }> = [];
 const digits = (s: string) => String(s || '').replace(/[^0-9]/g, '');
 
-export function preparePending(phone: string, summary: string, execute: () => Promise<string>, now = Date.now()): PendingAction {
-  // one action waits per person, so an older summary can't be confirmed by mistake
-  const code = String(crypto.randomInt(1000, 10000));
-  const action: PendingAction = { code, phone: digits(phone), summary, created: now, expires: now + CONFIRM_TTL_MS, execute };
-  pending.set(digits(phone), action);
+export function preparePending(phone: string, summary: string, execute: () => Promise<string>, now = Date.now(), slot = ''): PendingAction {
+  // One action waits per slot, so an older version of the same thing can't be confirmed by mistake. Bids in different
+  // IPOs have their own slots: two prepared in one reply can both be confirmed (23 Dec 2026).
+  const waiting = (pending.get(digits(phone)) || []).filter(a => a.slot !== slot && now <= a.expires);
+  let code: string;
+  do code = String(crypto.randomInt(1000, 10000)); while (waiting.some(a => a.code === code));
+  const action: PendingAction = { code, phone: digits(phone), slot, summary, created: now, expires: now + CONFIRM_TTL_MS, execute };
+  pending.set(digits(phone), [...waiting, action]);
   return action;
 }
 
@@ -31,10 +35,13 @@ export const CONFIRM_PATTERN = /^\s*confirm\s*:?\s*(\d{4})\s*[.!]?\s*$/i;
 export const CANCEL_PATTERN = /^\s*cancel\s*[.!]?\s*$/i;
 
 export async function confirmPending(phone: string, code: string, now = Date.now()): Promise<string> {
-  const action = pending.get(digits(phone));
-  if (!action) return '❌ There is nothing waiting for confirmation.';
-  if (action.code !== code) return `❌ Code ${code} doesn't match the one I sent. Nothing was done.`;
-  pending.delete(digits(phone));
+  const waiting = pending.get(digits(phone)) || [];
+  if (!waiting.length) return '❌ There is nothing waiting for confirmation.';
+  const action = waiting.find(a => a.code === code);
+  if (!action) return `❌ Code ${code} doesn't match the one I sent. Nothing was done.`;
+  const left = waiting.filter(a => a !== action);
+  if (left.length) pending.set(digits(phone), left);
+  else pending.delete(digits(phone));
   if (now > action.expires) return `⌛ Code ${code} expired (${CONFIRM_TTL_MS / 60000} minutes). Nothing was done; ask again if you still want it.`;
   let result: string;
   try {
@@ -51,8 +58,8 @@ export function cancelPending(phone: string): boolean {
   return pending.delete(digits(phone));
 }
 
-export function pendingFor(phone: string): PendingAction | undefined {
-  return pending.get(digits(phone));
+export function pendingFor(phone: string): PendingAction[] {
+  return pending.get(digits(phone)) || [];
 }
 
 export function executedActions() {
