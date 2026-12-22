@@ -42,6 +42,18 @@ export function closedLegs(p: any): string[] | undefined {
   return legs.map((l: any) => `${l.side < 0 ? 'Sold' : 'Bought'} ${l.k} ${l.typ}${l.tag === 'cover' ? ' (cover)' : ''}: ${round(l.entry)} → ${round(l.exit)}, P&L ${l.pnl > 0 ? '+' : ''}${round(l.pnl)} (${at(l.t_in)} → ${at(l.t_out)})`);
 }
 
+/** Financer's status in the words the model should use. */
+export function financerView(d: any) {
+  const n = d.next_session;
+  return {
+    paper: true, as_of: d.t, margin_blocked: d.margin, by_strategy: d.by, pool_covers: d.usable, spare: d.spare, cover: d.cover === null ? 'no margin blocked' : `${d.cover}x`,
+    add_now_to_stop_a_margin_call: d.add_minimum || 0, add_for_15_percent_cushion: d.add_for_cushion || 0,
+    holds: { cash: d.cash, liquid_etf: d.liquid, niftybees: d.bees, family_shares_after_haircut: d.shares_after_haircut },
+    money_put_in: d.funds, worth_now: d.total, gain: d.gain, today: d.day, next_niftybees_step_below_nifty: d.next_niftybees_below,
+    next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add } : undefined
+  };
+}
+
 export function freshness(status: any, now = Date.now()) {
   const page = status?.last_capture?.at ?? null;
   const sync = status?.last_sync ?? null;
@@ -493,6 +505,31 @@ export const deskTools: AgentTool[] = [
       const d = await fetchDigest(Math.floor(Date.now() / 1000));
       if (!d) return { error: 'Kalvion did not answer.' };
       return { text: formatDigest(d, memoryStore.ipoSegment(ctx.phone)) ?? 'No IPOs on the desk right now.', note: 'GMP change is over the 24 hours up to now.' };
+    }
+  },
+  // ---------------------------------------------------------------- Financer: the margin pool under Alpha, Beta and Delta (owner only)
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'financer',
+      description: "Financer, the paper margin pool under Alpha, Beta and Delta: margin blocked now and by strategy, how much the pool covers (cover 1.00 = exactly enough, under 1.15 = add funds soon), money to add if any, what the pool holds, its gain, and the next session's expected margin. Use for margin used or left, \"do I need to add funds?\", or how Financer is doing.",
+      parametersJsonSchema: noParams
+    },
+    run: async () => {
+      const r = await kalvionRequest('GET', '/api/financer');
+      return r.ok ? financerView(r.data) : fail(r);
+    }
+  },
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'financer_funds',
+      description: "Record money the owner has put into Financer's pool (positive amount) or taken out of it (negative), in rupees: \"added 50000 to Financer\", \"put 1.5 lakh in\" (150000), \"took out 20k\" (-20000). Only when he says it is done, once per message. Confirm back the amount, the new total he has put in and the new cover.",
+      parametersJsonSchema: { type: 'object', properties: { amount: { type: 'number' }, note: { type: 'string' } }, required: ['amount'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('POST', '/api/financer/funds', { body: { amount: Number(args.amount), note: args.note || 'told Meenace' } });
+      return r.ok ? { recorded: Number(args.amount), ...financerView(r.data) } : fail(r);
     }
   },
   {

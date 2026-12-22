@@ -246,7 +246,7 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
     const missed = memoryStore.takeMissed(senderPhone);
     if (missed.length) {
       // Strategy alerts lead: behind a night's IPO digest they were easy to miss (Beta's target exit, 9 Dec 2026)
-      const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta|Chase-X|Result-Hunter)\b/.test(t.split('\n')[0]);
+      const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta|Chase-X|Result-Hunter|Financer)\b/.test(t.split('\n')[0]);
       const ordered = [...missed.filter(m => isStrategy(m.text)), ...missed.filter(m => !isStrategy(m.text))];
       await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${ordered.map(m => m.text).join('\n\n')}` });
     }
@@ -389,7 +389,7 @@ app.post('/internal/notify', async (req: Request, res: Response) => {
   const results: Record<string, string> = {};
   const work = notifyChain.then(async () => {
     for (const u of allUsers()) {
-      if ((topic === 'ledger' || topic === 'cards') && u.role !== 'owner') continue;   // the owner's books and bills: never anyone else's
+      if ((topic === 'ledger' || topic === 'cards' || topic === 'funds') && u.role !== 'owner') continue;   // the owner's books, bills and margin money: never anyone else's
       if (memoryStore.alerts(u.phone)[topic]) results[u.name] = 'sending';
     }
     for (const u of allUsers()) {

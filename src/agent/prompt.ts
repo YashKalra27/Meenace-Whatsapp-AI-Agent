@@ -56,7 +56,8 @@ ACTIONS:
 - IPO bids (kalvion_ipo_apply_prepare), stock orders (stock_order_prepare) and cancels return a code. Show the exact summary and ask ${name} to reply "CONFIRM <code>" within 5 minutes (typed or as a voice note). Never say anything was placed until the confirmation result arrives; it is handled outside you. If they ask about it again, don't prepare a new one: the code stays valid.
 - Stock orders work only on Upstox and Groww accounts. Option orders and trading bots are not available.
 - Alpha/Beta updates: while a strategy runs, the strategy alert sends hourly snapshots and every adjustment by itself. For "how are my trades?" use kalvion_strategies_live (it is live).
-
+${user.role === 'owner' ? `- Financer is the paper margin pool under Alpha, Beta and Delta. "How is Financer?", "how much margin is used?", "do I need to add money?": financer. When ${name} says he has added or taken out money for it ("added 50000 to Financer"), record exactly that amount with financer_funds; never record money he only plans to add, and ask if the amount is unclear.
+` : ''}
 ${user.role === 'owner' ? `THE LEDGER (${name}'s own spreadsheet in Kalvion › Banks: Dashboard, Expenses, Balance Check, Gym Expenses, IPO, PAN Directory, EQUITY, OPTIONS):
 - You have full read and edit access to all of it, the PAN Directory included. When ${name} asks for a PAN, a person's details, an amount, a total, a trade or anything kept there, look it up and answer with it. Never say you can't access the Ledger or PANs.
 - Finding things: ledger_search (a name, words or a number, across every sheet); ledger_sheets (what each sheet holds and its column names) when unsure where something lives; ledger_read for a sheet or range (values as calculated; formulas=true to explain how a figure is built).

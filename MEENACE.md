@@ -9,7 +9,7 @@ Meenace is **Yash's personal AI assistant on WhatsApp** and the phone-side contr
 - **The owner and the people they add.** The owner is `OWNER_PHONE`; members (family the owner trusts) are in `DATA_DIR/users.json`, never in the repo, added or removed only by the owner with `CONFIRM`. Members get the **same Kalvion access** but their **own** memory, reminders, chat history, alert settings and confirmation codes; nothing crosses between people. Messages can be passed with `message_user`: the owner to anyone, a member to the owner only. Only the owner manages members. Any other number is logged as `ignored` and gets **no reply at all**.
 - **Kalvion** (separate repo: `github.com/YashKalra27/Kalvion`, locally `~/Desktop/Kalvion`) is Yash's self-hosted trading desk for Indian index options: a NIFTY options database and backtest engine, an Upstox account dashboard, the Alpha and Beta paper bots on the Oracle server (`bots/`, controlled through kalvion-agent, the former EC2 control), and an IPO desk. Its own docs: `README.md` and `docs/ARCHITECTURE.md` in that repo.
 - **Meenace's role in the ecosystem:** the phone-side window into Kalvion: market data, Upstox account, combined portfolio, Alpha/Beta (live paper trades, backtest record), banks, credit cards (SBI, Scapia, slice: dues, due dates, transactions), the IPO desk (with data freshness on every answer) and system health. Actions: IPO sync now, allotment checks and Upstox re-login run directly; **IPO bids, stock orders (Upstox and Groww accounts), order cancels and adding members need `CONFIRM <code>`**, typed or spoken (section 7). Option orders stay unavailable.
-- **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on. Kalvion's daily run (10:00 IST) posts the owner-only `ledger` topic (monthly ledger update) and `cards` topic (a new card statement at once, then each unpaid bill every morning until it's marked paid); members never get either. These are held when the 24-hour window is closed, and a `key` makes a newer held message replace the older one with the same key, so reminders don't pile up. The bots' hourly snapshots carry a key (`alpha-update`, `beta-update`), so the latest one waits instead of being dropped.
+- **Alpha/Beta updates** come from Kalvion's paper bots (`bots/alpha_bot.py`, `bots/beta_bot.py`): they post every entry, adjustment and exit, and hourly snapshots, to `POST /internal/notify` (local only, `NOTIFY_TOKEN`), and Meenace sends them to everyone with the `strategy` alert on. Kalvion's daily run (10:00 IST) posts the owner-only `ledger` topic (monthly ledger update) and `cards` topic (a new card statement at once, then each unpaid bill every morning until it's marked paid); and the Financer bot (`bots/financer_bot.py`, the paper margin pool under Alpha, Beta and Delta) posts the owner-only `funds` topic: add funds now, early warnings, the 15:35 summary. Members never get any of the three. These are held when the 24-hour window is closed, and a `key` makes a newer held message replace the older one with the same key, so reminders don't pile up. The bots' hourly snapshots carry a key (`alpha-update`, `beta-update`), so the latest one waits instead of being dropped.
 
 History: this repo started as a generic "Claude WhatsApp agent" demo (fictional business, bookings, WhatsApp Flows, human takeover, a React dashboard). All of that was removed on 2026-11-11. If you find old references, they are stale.
 
@@ -67,7 +67,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/whatsapp/client.ts` | Meta Graph API: `sendText` (auto-splits at 4096 chars), `sendButtons`, `sendTemplate` (off: paid), `markAsRead`; 20 s timeout, retries temporary failures (network, 5xx, 429, Meta temporary codes) twice, checks the free-tier cap first |
 | `src/whatsapp/windowManager.ts` | Tracks Meta's 24-hour customer-service window per number |
 | `src/logger/webhookLogger.ts` | Request log (inbound, outbound, tools used, errors), last 500 |
-| `test/runAllTests.ts` | 167 checks, including a fake Kalvion HTTP server |
+| `test/runAllTests.ts` | 171 checks, including a fake Kalvion HTTP server |
 
 ## 4. Configuration (`~/meenace/.env` on the server)
 
@@ -120,6 +120,8 @@ Kalvion's own rule applies: *bind to 127.0.0.1 unless `KALVION_API_TOKEN` is set
 | `kalvion_ipo_list` / `_applications` / `_allotments` | `/api/ipo/list`, `/applications`, `/allotments` |
 | `ipo_daily_digest`, the 00:00 digest | `/api/ipo/digest?at=<epoch>` |
 | `kalvion_credit_cards` | `/api/banks/cards`, `/api/banks/cards/transactions` |
+| `financer` (owner) | `/api/financer`: margin blocked, cover, money to add, holdings, next session |
+| `financer_funds` (owner) | `POST /api/financer/funds`: records money put in (or, negative, taken out) |
 | `card_mark_paid` (owner) | `POST /api/banks/cards/{card}/paid` or `/api/banks/cards/statements/{id}/paid`; undo `DELETE` |
 | `ledger_*` (owner only) | `/api/banks/ledger/sheets`, `read`, `search`, `query`, `cells`, `rows`, `undo`, `month`, `month/answers`, `month/balances`, `month/approve` |
 
@@ -187,7 +189,7 @@ Edit `src/agent/prompt.ts`. Keep the rules of section 6.
 
 ```bash
 npm install
-npm test            # 167 checks, temp DATA_DIR, no network except a local fake Kalvion
+npm test            # 171 checks, temp DATA_DIR, no network except a local fake Kalvion
 npm run typecheck
 npm start           # needs .env; SIMULATION_MODE=true logs instead of sending
 ```

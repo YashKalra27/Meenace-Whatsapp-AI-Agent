@@ -115,6 +115,7 @@ const fakeKalvion = http.createServer((req, res) => {
     const u = req.url || '';
     if (u.startsWith('/api/account/positions')) return json(503, { detail: 'Upstox token expired' });
     if (u.startsWith('/api/watchlist')) return json(200, { items: 'x'.repeat(20000) });
+    if (u.startsWith('/api/financer')) return json(200, { t: '2026-12-23T10:00', margin: 200000, by: { alpha: 90000 }, usable: 210000, spare: 10000, cover: 1.05, add_minimum: 0, add_for_cushion: 20000, cash: 75000, liquid: 225000, bees: 0, funds: 300000, total: 301000, gain: 1000, next_session: { day: '2026-12-24', bots: [], margin: 200000, cover: 1.05, add: 0 } });
     if (u.startsWith('/api/ipo/list')) return json(200, { ipos: IPOS });
     if (u.startsWith('/api/ipo/status')) return json(200, { paired: true, last_capture: { at: nowS - 300 }, last_sync: nowS - 600 });
     if (u.startsWith('/api/ipo/sync')) return json(200, { paired: true, last_capture: { at: nowS - 5 } });
@@ -304,6 +305,8 @@ const nres: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Ro
 assert(nres?.results && Object.values(nres.results).includes('sent'), 'A bot update reaches people with the strategy alert on', JSON.stringify(nres));
 assert(/Beta · Roll 1/.test(webhookLogger.getLogs(5).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), 'It goes out on WhatsApp');
 assert((await post({ topic: 'nonsense', text: 'x' })).status === 400, 'Unknown topics are refused');
+const fres: any = await (await post({ topic: 'funds', text: '🔴 *Financer · ADD FUNDS NOW: ₹45,000* (paper)', hold: true, key: 'financer-margin' })).json();
+assert(fres.ok && Object.keys(fres.results).length === 1, 'Financer alerts go to the owner', JSON.stringify(fres));
 const cres: any = await (await post({ topic: 'cards', text: '💳 *Card bill to pay*', hold: true, key: 'card-reminder' })).json();
 assert(cres?.results && Object.keys(cres.results).length === 1 && Object.values(cres.results)[0] === 'sent', 'Card bill reminders go to the owner only', JSON.stringify(cres));
 const repost: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Roll 1* at 12:05', hold: true })).json();
@@ -341,6 +344,11 @@ await handleInboundMessage({ from: OWNER, id: 'wamid.o1', timestamp: '1', type: 
 const sentOrder = seen.filter(x => x.url === '/api/brokers/orders' && x.method === 'POST');
 assert(sentOrder.length === 1 && JSON.parse(sentOrder[0].body || '{}').account_id === 'groww-k1' && JSON.parse(sentOrder[0].body || '{}').quantity === 2, 'CONFIRM sends exactly the prepared order');
 assert(conversationStore.recent(OWNER, 3).some(m => /Order sent/.test(m.text)), 'The confirmation result is kept in the chat history');
+const finNow: any = await executeTool('financer', {});
+assert(finNow?.margin_blocked === 200000 && finNow?.add_for_15_percent_cushion === 20000, 'Financer status comes back summarised');
+const finAdd: any = await executeTool('financer_funds', { amount: 50000 });
+const finPost = seen.filter(x => x.url === '/api/financer/funds').pop();
+assert(finAdd?.recorded === 50000 && finPost?.method === 'POST' && JSON.parse(finPost?.body || '{}').amount === 50000, 'Money added to Financer is posted to Kalvion');
 fakeKalvion.close();
 delete process.env.KALVION_URL;
 delete process.env.KALVION_API_TOKEN;
@@ -363,6 +371,7 @@ await executeTool('reminder_set', { text: 'Bro reminder', in_minutes: 30 }, broC
 assert(reminderStore.list(BRO).length === 1 && !reminderStore.list(OWNER).some(r => r.text === 'Bro reminder'), 'Reminders are kept per person');
 const memberLedger: any = await executeTool('ledger_read', { sheet: 'PAN Directory' }, broCtx);
 assert(memberLedger?.error === 'Only the owner can do that.' && !toolsFor(broCtx).some(t => /^ledger_/.test(t.declaration.name || '')) && !/THE LEDGER/.test(buildSystemPrompt(broCtx)), 'Members never get the Ledger (tools or prompt)');
+assert(!toolsFor(broCtx).some(t => /^financer/.test(t.declaration.name || '')) && !/Financer/.test(buildSystemPrompt(broCtx)) && memoryStore.alerts(BRO).funds === false, 'Members never get Financer (tools, prompt or alerts)');
 assert(!toolsFor(broCtx).some(t => t.declaration.name === 'user_add_prepare' || t.declaration.name === 'users_list'), 'Members do not get the owner-only tools');
 assert(/Only the owner/.test(((await executeTool('user_remove_prepare', { name: 'Kabir' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
 assert(toolsFor(broCtx).some(t => t.declaration.name === 'message_user'), 'Members can pass a message (to the owner)');
