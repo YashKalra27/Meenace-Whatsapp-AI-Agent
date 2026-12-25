@@ -179,7 +179,7 @@ export const kalvionTools: AgentTool[] = [
     declaration: {
       name: 'kalvion_bots',
       description:
-        'Is each trading bot process (Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter…) on one server running or stopped, paper or live. Not its trades: those are in kalvion_strategies_live. Get host names from kalvion_bot_hosts.',
+        'Is each trading bot process (Alpha, Beta, Gamma, Delta, Beastorm, Chase-X, Result-Hunter…) on one server running or stopped, paper or live. Not its trades: those are in kalvion_strategies_live. Get host names from kalvion_bot_hosts.',
       parametersJsonSchema: {
         type: 'object',
         properties: { host: { type: 'string', description: 'Host name from kalvion_bot_hosts.' } },

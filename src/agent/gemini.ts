@@ -182,7 +182,7 @@ export async function processWithAgent(params: {
 export const transcriptionOrder = (models: string[]) => [...models.filter(m => /lite/.test(m)), ...models.filter(m => !/lite/.test(m))];
 // Names the speech model doesn't know: "Hi Meenace" came out as "Hi, my name is" and "Minnie" (16 Dec 2026)
 export const TRANSCRIBE_HINT = 'The speaker is talking to an assistant called Meenace (say "MEE-nus"; never write "Minnie", "menace" or "my name is" for it). ' +
-  'Words they often use: Kalvion, Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter, Financer, hourly update, Nifty, Reliance, sauda, kostak, GMP, IPO, QIB, retail, lot, allotment, Ledger, Upstox, Groww. Prefer these when the sound fits. ';
+  'Words they often use: Kalvion, Alpha, Beta, Gamma, Delta, Beastorm, Chase-X, Result-Hunter, Financer, hourly update, Nifty, Reliance, sauda, kostak, GMP, IPO, QIB, retail, lot, allotment, Ledger, Upstox, Groww. Prefer these when the sound fits. ';
 export async function transcribeAudio(media: { mimeType: string; data: string }): Promise<string | null> {
   if (!gemini) return null;
   const order = transcriptionOrder(geminiModels);

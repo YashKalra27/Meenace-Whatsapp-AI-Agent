@@ -43,7 +43,7 @@ const HELP_TEXT = `*Meenace commands*
 • /help: this list
 • CONFIRM <code> / CANCEL: approve or drop a pending IPO bid or stock order (typed or spoken)
 
-Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, your sauda deals, portfolio and stock orders, every paper strategy (Alpha, Beta, Gamma, Delta, Chase-X, Result-Hunter), banks, Upstox and the market. If an update seems missing, ask "where are my updates?" and I'll check what was sent. I can also set reminders and remember what you like.`;
+Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, your sauda deals, portfolio and stock orders, every paper strategy (Alpha, Beta, Gamma, Delta, Beastorm, Chase-X, Result-Hunter), banks, Upstox and the market. If an update seems missing, ask "where are my updates?" and I'll check what was sent. I can also set reminders and remember what you like.`;
 
 // Meta sometimes delivers the same message twice; each is answered once
 const seenMessageIds: string[] = [];
@@ -244,7 +244,7 @@ export async function handleInboundMessage(msg: WhatsAppInboundMessage) {
     const missed = memoryStore.takeMissed(senderPhone);
     if (missed.length) {
       // Strategy alerts lead: behind a night's IPO digest they were easy to miss (Beta's target exit, 9 Dec 2026)
-      const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta|Chase-X|Result-Hunter|Financer)\b/.test(t.split('\n')[0]);
+      const isStrategy = (t: string) => /^\S*\s*\*(Alpha|Beta|Gamma|Delta|Beastorm|Chase-X|Result-Hunter|Financer)\b/.test(t.split('\n')[0]);
       const ordered = [...missed.filter(m => isStrategy(m.text)), ...missed.filter(m => !isStrategy(m.text))];
       await whatsappClient.sendText({ to: senderPhone, body: `📬 *While you were away*\n\n${ordered.map(m => m.text).join('\n\n')}` });
     }

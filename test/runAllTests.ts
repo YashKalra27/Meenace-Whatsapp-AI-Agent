@@ -108,6 +108,9 @@ const IPOS = [
 const bidding = { by: [] as string[], jobs: [] as any[] };
 let sauda: any[] = [];
 const TRADES = { today: '2026-12-22', month_start: '2026-12-01', bots: [
+  { name: 'Beastorm', about: 'Your NIFTY gap strategy.', found: true, last_check: '2026-12-28T10:30', today: { net: 0, n: 0, wins: 0 }, month: { net: -848, n: 1, wins: 0 }, open: { net: 1235, n: 1 },
+    trades: [{ day: '2026-12-24', symbol: 'NIFTY 25250 PE 29 Dec', strategy: 'Storm put', side: 'sell', qty: 65, entry_t: '2026-12-24 15:25', entry: 79.3, exit_t: null, exit: null, stop: null, stop_level: null, target: null, nifty_target: 25312.4, last_exit: '2026-12-29 15:20', status: 'open', mark: 60.3, why: null, net: null, open_pnl: 1235 }],
+    days: [{ day: '2026-12-23', candles: [{ from: '13:15', to: '14:45', verdict: "inside yesterday's range" }, { from: '15:15', to: '15:15', verdict: 'the day touched the 20 DMA' }] }] },
   { name: 'Gamma', about: 'Sells options with the intraday trend.', found: true, last_check: '2026-12-22T15:30', days: [], today: { net: 3514.14, n: 1, wins: 1 }, month: { net: 3514.14, n: 1, wins: 1 }, open: { net: 500, n: 1 },
     trades: [
       { day: '2026-12-22', symbol: 'RELIANCE 1220 CE 29 Dec', strategy: null, side: 'sell', qty: 500, entry_t: '2026-12-22 12:05', entry: 16.8, exit_t: null, exit: null, stop: null, stop_level: 1228.8, target: null, status: 'open', mark: 15.8, why: null, net: null, open_pnl: 500 },
@@ -346,6 +349,8 @@ console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
   assert(Array.isArray(allBots?.strategies) && /OPEN since 2026-12-22 12:05: Sold 500 RELIANCE 1220 CE 29 Dec @ 16.8, now 15.8, P&L 500/.test(g?.trades?.[0]) && /09:30\) → 4.76 \(13:50\), Supertrend\(10,3\) flip, net \+3514.14/.test(g?.trades?.[1]), '"Trade updates" includes Gamma, open and closed', JSON.stringify(g?.trades));
   const cx: any = await executeTool('kalvion_strategies_live', { strategy: 'chase-x' });
   assert(cx?.trade_bots?.length === 1 && cx.trade_bots[0].trades === 'No trade this month.' && /SIEMENS -4.36% at 10:20 \(drop under the minimum\)/.test(cx.trade_bots[0].what_it_checked[0]) && !cx.strategies, 'No Chase-X trade: the reasons come with it', JSON.stringify(cx));
+  const beast = allBots?.trade_bots?.find((b: any) => b.strategy === 'Beastorm');
+  assert(/OPEN since 2026-12-24 15:25: Sold 65 NIFTY 25250 PE 29 Dec \(Storm put\) @ 79.3, now 60.3, P&L 1235 before charges, waiting for Nifty 25312.4, out by 2026-12-29 15:20/.test(beast?.trades?.[0]) && /13:15 to 14:45 candle: inside yesterday's range; 15:15 candle: the day touched the 20 DMA/.test(beast?.what_it_checked?.[0]), 'Beastorm: what the open trade waits for, and why a day had none', JSON.stringify(beast));
   assert(allBots.totals_after_charges.some((t: string) => /^Gamma: this week 3514.14 \(1 closed\)/.test(t)), 'Week and month totals come with the strategies');
 
   const det: any = await executeTool('kalvion_ipo_detail', { ipo: 'Airpro' });
@@ -375,7 +380,7 @@ console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
   assert(/They: Add 4300 Fibe/.test(past.earlier) && !/5,037/.test(past.earlier), 'Older messages are notes without figures', past.earlier);
   assert(/Beta · Roll 1/.test(past.pushed) && !/Hello|Old push/.test(past.pushed), 'Updates pushed by itself are listed for the model', past.pushed);
   const prompt = buildSystemPrompt({ phone: OWNER, name: 'Yash', role: 'owner' }, past);
-  assert(/EARLIER CONVERSATION \(over/.test(prompt) && /UPDATES YOU SENT BY YOURSELF/.test(prompt) && /Gamma and Delta on options/.test(prompt) && /hourly updates/.test(prompt), 'The prompt carries them, all six strategies and the mishearings');
+  assert(/EARLIER CONVERSATION \(over/.test(prompt) && /UPDATES YOU SENT BY YOURSELF/.test(prompt) && /Gamma, Delta and Beastorm on options/.test(prompt) && /hourly updates/.test(prompt), 'The prompt carries them, all seven strategies and the mishearings');
   assert(!/sauda_save|THE LEDGER/.test(buildSystemPrompt(member)), "A member's prompt has no Sauda or Ledger section");
 
   const spells = closedSpells([now - 60 * H, now - 50 * H, now - 2 * H], now);

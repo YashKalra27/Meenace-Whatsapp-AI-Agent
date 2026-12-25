@@ -55,7 +55,7 @@ export const updateTools: AgentTool[] = [
         window_was_closed: spells.map(s => `${istWhen(s.from)} to ${s.to ? istWhen(s.to) : 'now'}: every update in this time was held (the newest snapshot of each strategy) and came with "While you were away"`),
         alerts_switched_on: Object.entries(alerts).filter(([, on]) => on).map(([k]) => k),
         month_quota: `${usage.status().sent} of ${usage.status().hardCap} free messages used`,
-        how_updates_work: 'On trading days the Alpha, Beta and Delta bots send a snapshot every hour while they hold a trade, and every entry, adjustment and exit at once. With no open trade there is no hourly update: check kalvion_strategies_live before calling one missing. Gamma, Chase-X and Result-Hunter message on a trade and once at the end of the day. The window stays open if they tap "Keep updates on" or send anything once a day.'
+        how_updates_work: 'On trading days the Alpha, Beta, Delta and Beastorm bots send a snapshot every hour while they hold a trade, and every entry, adjustment and exit at once. With no open trade there is no hourly update: check kalvion_strategies_live before calling one missing. Beastorm, Gamma, Chase-X and Result-Hunter message on a trade and once at the end of the day; Beastorm only looks for a trade from 13:45. The window stays open if they tap "Keep updates on" or send anything once a day.'
       };
     }
   }
