@@ -108,7 +108,10 @@ const IPOS = [
 const bidding = { by: [] as string[], jobs: [] as any[] };
 let sauda: any[] = [];
 const TRADES = { today: '2026-12-22', month_start: '2026-12-01', bots: [
-  { name: 'Beastorm', about: 'Your NIFTY gap strategy.', found: true, last_check: '2026-12-28T10:30', today: { net: 0, n: 0, wins: 0 }, month: { net: -848, n: 1, wins: 0 }, open: { net: 1235, n: 1 },
+  { name: 'Beastorm (Equity)', about: 'The same idea on Sun Pharma and ICICI Bank.', found: true, last_check: '2026-12-28T15:36', today: { net: 0, n: 0, wins: 0 }, month: { net: 0, n: 0, wins: 0 }, open: { net: 1400, n: 1 },
+    trades: [{ day: '2026-12-28', symbol: 'ICICIBANK 1620 PE 24 Feb', strategy: 'Dip put', side: 'sell', qty: 700, entry_t: '2026-12-28 15:25', entry: 30, exit_t: null, exit: null, stop: null, stop_level: null, target: null, nifty_target: 1628.5, last_exit: '2026-12-30 15:20', status: 'open', mark: 28, why: null, net: null, open_pnl: 1400 }],
+    days: [{ day: '2026-12-28', stocks: [{ stock: 'ICICI Bank', verdict: 'all agree: sold' }, { stock: 'Sun Pharma', verdict: "above yesterday's low" }] }] },
+  { name: 'Beastorm (Index)', about: 'Your NIFTY gap strategy.', found: true, last_check: '2026-12-28T10:30', today: { net: 0, n: 0, wins: 0 }, month: { net: -848, n: 1, wins: 0 }, open: { net: 1235, n: 1 },
     trades: [{ day: '2026-12-24', symbol: 'NIFTY 25250 PE 29 Dec', strategy: 'Storm put', side: 'sell', qty: 65, entry_t: '2026-12-24 15:25', entry: 79.3, exit_t: null, exit: null, stop: null, stop_level: null, target: null, nifty_target: 25312.4, last_exit: '2026-12-29 15:20', status: 'open', mark: 60.3, why: null, net: null, open_pnl: 1235 }],
     days: [{ day: '2026-12-23', candles: [{ from: '13:15', to: '14:45', verdict: "inside yesterday's range" }, { from: '15:15', to: '15:15', verdict: 'the day touched the 20 DMA' }] }] },
   { name: 'Gamma', about: 'Sells options with the intraday trend.', found: true, last_check: '2026-12-22T15:30', days: [], today: { net: 3514.14, n: 1, wins: 1 }, month: { net: 3514.14, n: 1, wins: 1 }, open: { net: 500, n: 1 },
@@ -349,8 +352,11 @@ console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
   assert(Array.isArray(allBots?.strategies) && /OPEN since 2026-12-22 12:05: Sold 500 RELIANCE 1220 CE 29 Dec @ 16.8, now 15.8, P&L 500/.test(g?.trades?.[0]) && /09:30\) → 4.76 \(13:50\), Supertrend\(10,3\) flip, net \+3514.14/.test(g?.trades?.[1]), '"Trade updates" includes Gamma, open and closed', JSON.stringify(g?.trades));
   const cx: any = await executeTool('kalvion_strategies_live', { strategy: 'chase-x' });
   assert(cx?.trade_bots?.length === 1 && cx.trade_bots[0].trades === 'No trade this month.' && /SIEMENS -4.36% at 10:20 \(drop under the minimum\)/.test(cx.trade_bots[0].what_it_checked[0]) && !cx.strategies, 'No Chase-X trade: the reasons come with it', JSON.stringify(cx));
-  const beast = allBots?.trade_bots?.find((b: any) => b.strategy === 'Beastorm');
+  const beast = allBots?.trade_bots?.find((b: any) => b.strategy === 'Beastorm (Index)');
   assert(/OPEN since 2026-12-24 15:25: Sold 65 NIFTY 25250 PE 29 Dec \(Storm put\) @ 79.3, now 60.3, P&L 1235 before charges, waiting for Nifty 25312.4, out by 2026-12-29 15:20/.test(beast?.trades?.[0]) && /13:15 to 14:45 candle: inside yesterday's range; 15:15 candle: the day touched the 20 DMA/.test(beast?.what_it_checked?.[0]), 'Beastorm: what the open trade waits for, and why a day had none', JSON.stringify(beast));
+  const both: any = await executeTool('kalvion_strategies_live', { strategy: 'beastorm' });
+  const eq = both?.trade_bots?.find((b: any) => b.strategy === 'Beastorm (Equity)');
+  assert(both?.trade_bots?.length === 2 && /Sold 700 ICICIBANK 1620 PE 24 Feb \(Dip put\) @ 30, now 28, P&L 1400 before charges, waiting for the share price to reach 1628.5, out by 2026-12-30 15:20/.test(eq?.trades?.[0]) && /^2026-12-28, at 15:25: ICICI Bank: all agree: sold; Sun Pharma: above yesterday's low$/.test(eq?.what_it_checked?.[0]), 'Asked about Beastorm: Index and Equity both, with a verdict per stock', JSON.stringify(both));
   assert(allBots.totals_after_charges.some((t: string) => /^Gamma: this week 3514.14 \(1 closed\)/.test(t)), 'Week and month totals come with the strategies');
 
   const det: any = await executeTool('kalvion_ipo_detail', { ipo: 'Airpro' });

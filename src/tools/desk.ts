@@ -58,20 +58,21 @@ export function financerView(d: any) {
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
-/** Beastorm, Gamma, Chase-X and Result-Hunter: bots that keep a trade book. Their trades in words, and for a quiet day the reasons. */
+/** Beastorm (Index and Equity), Gamma, Chase-X and Result-Hunter: bots that keep a trade book. Their trades in words, and for a quiet day the reasons. */
 export function tradeBot(b: any) {
   const at = (t: string | null, day: string) => (t ? (t.slice(0, 10) === day ? t.slice(11, 16) : t) : '');
   const trade = (t: any) => {
     const qty = `${t.side === 'sell' ? 'Sold' : 'Bought'} ${t.qty} ${t.symbol}${t.strategy ? ` (${t.strategy})` : ''}`;
     return t.status === 'open'
-      ? `OPEN since ${t.entry_t}: ${qty} @ ${t.entry}, now ${t.mark ?? 'unpriced'}, P&L ${t.open_pnl ?? 'unknown'} before charges${t.stop_level != null ? `, stop if ${String(t.symbol).split(' ')[0]} reaches ${t.stop_level}` : t.stop != null ? `, stop ${t.stop}` : ''}${t.target ? `, target ${t.target}` : ''}${t.nifty_target ? `, waiting for Nifty ${t.nifty_target}, out by ${t.last_exit} at the latest` : ''}`
+      ? `OPEN since ${t.entry_t}: ${qty} @ ${t.entry}, now ${t.mark ?? 'unpriced'}, P&L ${t.open_pnl ?? 'unknown'} before charges${t.stop_level != null ? `, stop if ${String(t.symbol).split(' ')[0]} reaches ${t.stop_level}` : t.stop != null ? `, stop ${t.stop}` : ''}${t.target ? `, target ${t.target}` : ''}${t.nifty_target ? `, waiting for ${String(t.symbol).startsWith('NIFTY ') ? 'Nifty' : 'the share price to reach'} ${t.nifty_target}, out by ${t.last_exit} at the latest` : ''}`
       : `${t.day}: ${qty} @ ${t.entry} (${at(t.entry_t, t.day)}) → ${t.exit} (${at(t.exit_t, t.day)}), ${t.why}, net ${t.net > 0 ? '+' : ''}${t.net}`;
   };
   const checked = b.name === 'Chase-X' ? (b.days || []).slice(0, 7).map((d: any) =>
     `${d.day}: ${d.stocks} stocks; market gap ${d.market_gap}% (needs 1%); ` +
     `${d.gapped_down ? `gapped down: ${d.breakdown_note || d.gapped_down}` : 'no stock gapped down 4%'}; ` +
     `${d.drops_turned_down?.length ? `sudden falls turned down: ${d.drops_turned_down.map((c: any) => `${c.sym} ${c.drop_pct}% at ${String(c.at).slice(0, 5)} (${c.verdict})`).join(', ')}` : `biggest sudden fall ${d.biggest_drop ?? 'none'} (needs 4.5% after 10:00 on 3x-25x volume)`}; trades ${d.trades}`)
-    : b.name === 'Beastorm' ? (b.days || []).slice(0, 7).map((d: any) => `${d.day}: ${d.candles.map((c: any) => `${c.from === c.to ? c.from : `${c.from} to ${c.to}`} candle: ${c.verdict}`).join('; ')}`)
+    : b.name === 'Beastorm (Equity)' ? (b.days || []).slice(0, 7).map((d: any) => `${d.day}, at 15:25: ${d.stocks.map((s: any) => `${s.stock}: ${s.verdict}`).join('; ')}`)
+    : b.name === 'Beastorm (Index)' ? (b.days || []).slice(0, 7).map((d: any) => `${d.day}: ${d.candles.map((c: any) => `${c.from === c.to ? c.from : `${c.from} to ${c.to}`} candle: ${c.verdict}`).join('; ')}`)
     : b.name === 'Result-Hunter' ? (b.days || []).slice(0, 7).map((d: any) => `${d.day}: ${d.results ?? 0} stocks with results in the news, ${d.gapped ?? 0} gapped up 7%, bought ${d.bought || 'none'}`) : undefined;
   return {
     strategy: b.name, how_it_trades: b.about, bot_last_wrote: b.last_check,
@@ -448,12 +449,12 @@ export const deskTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_strategies_live',
-      description: "Every paper (mock) strategy, live: Alpha, Beta and Delta (option cycles: status, P&L, credit, target, open legs, closed legs with what each booked, latest events, next entry) and Beastorm (the owner's own NIFTY gap strategy, holds overnight), Gamma, Chase-X and Result-Hunter (trade by trade: entry, exit, reason, net; what is open; and for a day with no trade, what was checked and why nothing was bought), plus each bot's total this week and this month. Use for \"how are my trades\", \"trade updates\", \"status of Gamma\", \"why no Chase-X trade\", \"how much did we make this month\". Pass strategy when one is asked about. When showing a position, list its closed legs as well as its open ones.",
-      parametersJsonSchema: { type: 'object', properties: { strategy: { type: 'string', enum: ['alpha', 'beta', 'delta', 'beastorm', 'gamma', 'chase-x', 'result-hunter'], description: 'Only this one. Leave out for all of them.' } } }
+      description: "Every paper (mock) strategy, live: Alpha, Beta and Delta (option cycles: status, P&L, credit, target, open legs, closed legs with what each booked, latest events, next entry) and Beastorm (the owner's own gap strategy, holds overnight: Index on NIFTY, Equity on Sun Pharma and ICICI Bank), Gamma, Chase-X and Result-Hunter (trade by trade: entry, exit, reason, net; what is open; and for a day with no trade, what was checked and why nothing was bought), plus each bot's total this week and this month. Use for \"how are my trades\", \"trade updates\", \"status of Gamma\", \"why no Chase-X trade\", \"how much did we make this month\". Pass strategy when one is asked about. When showing a position, list its closed legs as well as its open ones.",
+      parametersJsonSchema: { type: 'object', properties: { strategy: { type: 'string', enum: ['alpha', 'beta', 'delta', 'beastorm', 'gamma', 'chase-x', 'result-hunter'], description: 'Only this one (beastorm gives both Index and Equity). Leave out for all of them.' } } }
     },
     run: async args => {
       const only = String(args.strategy || '').toLowerCase();
-      const wanted = (name: string) => !only || name.toLowerCase() === only;
+      const wanted = (name: string) => !only || name.toLowerCase().replace(/ \(.*\)$/, '') === only;
       const cycles = !only || ['alpha', 'beta', 'delta'].includes(only), books = !only || !cycles;
       const [r, t, b] = await Promise.all([
         cycles ? kalvionRequest('GET', '/api/portfolio/paper', { timeoutMs: 90000 }) : null,

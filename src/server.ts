@@ -43,7 +43,7 @@ const HELP_TEXT = `*Meenace commands*
 • /help: this list
 • CONFIRM <code> / CANCEL: approve or drop a pending IPO bid or stock order (typed or spoken)
 
-Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, your sauda deals, portfolio and stock orders, every paper strategy (Alpha, Beta, Gamma, Delta, Beastorm, Chase-X, Result-Hunter), banks, Upstox and the market. If an update seems missing, ask "where are my updates?" and I'll check what was sent. I can also set reminders and remember what you like.`;
+Otherwise just talk to me: questions on anything, news, links, photos, voice notes and PDFs, plus Kalvion: IPOs and GMP, bids and allotments, your sauda deals, portfolio and stock orders, every paper strategy (Alpha, Beta, Gamma, Delta, Beastorm on Nifty and on stocks, Chase-X, Result-Hunter), banks, Upstox and the market. If an update seems missing, ask "where are my updates?" and I'll check what was sent. I can also set reminders and remember what you like.`;
 
 // Meta sometimes delivers the same message twice; each is answered once
 const seenMessageIds: string[] = [];
