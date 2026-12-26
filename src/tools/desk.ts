@@ -58,7 +58,7 @@ export function financerView(d: any) {
       profit_booked: d.accumulator.booked, lots_sold: d.accumulator.sales, sold_at_a_loss: d.accumulator.sales_at_a_loss, last_sales: d.accumulator.last_sales?.length ? d.accumulator.last_sales : undefined,
       buys_when_nifty_closes_below: d.accumulator.buys_below_nifty, why_not_today: d.accumulator.why_not ?? undefined
     } : undefined,
-    next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add } : undefined
+    next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add, if_these_trade_too: n.may?.bots?.length ? { bots: n.may.bots, margin: n.may.margin, cover: n.may.cover, add_to_be_safe: n.may.add } : undefined } : undefined
   };
 }
 
@@ -455,7 +455,7 @@ export const deskTools: AgentTool[] = [
   {
     declaration: {
       name: 'kalvion_strategies_live',
-      description: "Every paper (mock) strategy, live: Alpha, Beta and Delta (option cycles: status, P&L, credit, target, open legs, closed legs with what each booked, latest events, next entry) and Beastorm (the owner's own gap strategy, holds overnight: Index sells NIFTY options, up to two trades open at once; Equity buys calls on Sun Pharma and ICICI Bank), Gamma, Chase-X and Result-Hunter (trade by trade: entry, exit, reason, net; what is open; and for a day with no trade, what was checked and why nothing was bought), plus each bot's total this week and this month. Use for \"how are my trades\", \"trade updates\", \"status of Gamma\", \"why no Chase-X trade\", \"how much did we make this month\". Pass strategy when one is asked about. When showing a position, list its closed legs as well as its open ones.",
+      description: "Every paper (mock) strategy, live: Alpha, Beta and Delta (option cycles: status, P&L, credit, target, open legs, closed legs with what each booked, latest events, next entry) and Beastorm (the owner's own gap strategy, holds overnight: Index sells NIFTY puts and calls, one trade at a time; Equity buys calls on Sun Pharma and ICICI Bank), Gamma, Chase-X and Result-Hunter (trade by trade: entry, exit, reason, net; what is open; and for a day with no trade, what was checked and why nothing was bought), plus each bot's total this week and this month. Use for \"how are my trades\", \"trade updates\", \"status of Gamma\", \"why no Chase-X trade\", \"how much did we make this month\". Pass strategy when one is asked about. When showing a position, list its closed legs as well as its open ones.",
       parametersJsonSchema: { type: 'object', properties: { strategy: { type: 'string', enum: ['alpha', 'beta', 'delta', 'beastorm', 'gamma', 'chase-x', 'result-hunter'], description: 'Only this one (beastorm gives both Index and Equity). Leave out for all of them.' } } }
     },
     run: async args => {
@@ -590,12 +590,12 @@ export const deskTools: AgentTool[] = [
       return { text: formatDigest(d, memoryStore.ipoSegment(ctx.phone)) ?? 'No IPOs on the desk right now.', note: 'GMP change is over the 24 hours up to now.' };
     }
   },
-  // ---------------------------------------------------------------- Financer: the margin pool under Alpha, Beta and Delta (owner only)
+  // ---------------------------------------------------------------- Financer: the one account under Alpha, Beta, Delta, Gamma and Beastorm (owner only)
   {
     ownerOnly: true,
     declaration: {
       name: 'financer',
-      description: "Financer, the paper margin pool under Alpha, Beta and Delta: margin blocked now and by strategy, how much the pool covers (cover 1.00 = exactly enough, under 1.15 = add funds soon), money to add if any, what the pool holds, its gain, and the next session's expected margin; also its NiftyBees accumulator: lots held, profit booked, the Nifty level where it buys next. Use for margin used or left, \"do I need to add funds?\", \"any NiftyBees bought?\", or how Financer is doing.",
+      description: "Financer, the one paper account under Alpha, Beta, Delta, Gamma, Beastorm (Index) and Beastorm (Equity): margin blocked now and by strategy (each alone; together they can need less), how much the pool covers (cover 1.00 = exactly enough, under 1.15 = add funds soon), money to add if any, what the pool holds, its gain, and the next session's expected margin; also its NiftyBees accumulator: lots held, profit booked, the Nifty level where it buys next. Use for margin used or left, \"do I need to add funds?\", \"any NiftyBees bought?\", or how Financer is doing.",
       parametersJsonSchema: noParams
     },
     run: async () => {
