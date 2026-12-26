@@ -5,6 +5,8 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 
 import { MetaWebhookPayload, WhatsAppInboundMessage } from './types/index.js';
+import { readGmp } from './agent/gmpReader.js';
+import { kalvionRequest } from './tools/kalvion.js';
 import { processWithAgent, geminiModel, geminiModels, transcribeAudio } from './agent/gemini.js';
 import { whatsappClient } from './whatsapp/client.js';
 import { windowManager } from './whatsapp/windowManager.js';
@@ -40,6 +42,7 @@ const HELP_TEXT = `*Meenace commands*
 • /new: fresh conversation (I still remember what you've told me about yourself)
 • /memory: what I remember about you
 • /reminders: your upcoming reminders
+• /gmpkey: a new key for the iPhone shortcut that sends GMP messages (owner only)
 • /help: this list
 • CONFIRM <code> / CANCEL: approve or drop a pending IPO bid or stock order (typed or spoken)
 
@@ -209,6 +212,13 @@ async function runCommand(user: ToolContext, text: string): Promise<string | nul
       ? `*Your reminders*\n${all.map(r => `• ${formatIst(r.due)}: ${r.text}${r.repeat !== 'none' ? ` _(${r.repeat})_` : ''}`).join('\n')}`
       : 'No reminders set.';
   }
+  if (command === '/gmpkey' && user.role === 'owner') {
+    const r = await kalvionRequest('POST', '/api/ipo/gmp/key', { body: {} });
+    if (!r.ok) return `Kalvion didn't give a key (${r.error}). Try again in a minute.`;
+    // on its own, so it can be copied with one long press
+    await whatsappClient.sendText({ to: user.phone, body: `Bearer ${r.data.key}` });
+    return '🔑 Above is the new key for your iPhone shortcut. Copy the whole message, including the word Bearer, into the shortcut\'s *Authorization* header.\n\nAny earlier key has stopped working. Don\'t share it: it lets someone send GMP figures to your Kalvion (nothing else).';
+  }
   return null;
 }
 
@@ -369,14 +379,29 @@ function isRepost(topic: string, text: string, now = Date.now()): boolean {
   return false;
 }
 
-app.post('/internal/notify', async (req: Request, res: Response) => {
+/** Kalvion on this server, with the shared token: the only caller of /internal. */
+function fromKalvion(req: Request): boolean {
   const NOTIFY_TOKEN = process.env.NOTIFY_TOKEN || '';
   const supplied = Buffer.from(String(req.headers['x-notify-token'] || ''));
   const expected = Buffer.from(NOTIFY_TOKEN);
   const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
-  if (!NOTIFY_TOKEN || !local || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
-    return res.status(403).json({ error: 'forbidden' });
+  return Boolean(NOTIFY_TOKEN) && local && supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+// Kalvion hands over new messages from the owner's WhatsApp GMP groups; the model's reading goes back (agent/gmpReader.ts).
+app.post('/internal/gmp-read', async (req: Request, res: Response) => {
+  if (!fromKalvion(req)) return res.status(403).json({ error: 'forbidden' });
+  const b = req.body || {};
+  if (!Array.isArray(b.messages) || !b.messages.length || !Array.isArray(b.ipos)) return res.status(400).json({ error: 'messages and ipos required' });
+  try {
+    res.json(await readGmp(b));
+  } catch (err: any) {
+    res.status(503).json({ error: String(err?.message || err).slice(0, 200) });
   }
+});
+
+app.post('/internal/notify', async (req: Request, res: Response) => {
+  if (!fromKalvion(req)) return res.status(403).json({ error: 'forbidden' });
   const topic = String(req.body?.topic || 'strategy') as AlertKind;
   const text = String(req.body?.text || '').trim();
   if (!text || !(ALERT_KINDS as readonly string[]).includes(topic)) return res.status(400).json({ error: 'topic and text required' });

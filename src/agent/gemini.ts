@@ -21,8 +21,8 @@ export const geminiModels = [
 const ATTEMPT_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 40000;
 // Lite models normally answer in 1-4 s; one that hangs is dropped after 12 s so the next model gets its turn
 const LITE_TIMEOUT_MS = Number(process.env.GEMINI_LITE_TIMEOUT_MS) || 12000;
-const timeoutFor = (model: string) => (/lite/.test(model) ? Math.min(LITE_TIMEOUT_MS, ATTEMPT_TIMEOUT_MS) : ATTEMPT_TIMEOUT_MS);
-const gemini = geminiApiKey
+export const timeoutFor = (model: string) => (/lite/.test(model) ? Math.min(LITE_TIMEOUT_MS, ATTEMPT_TIMEOUT_MS) : ATTEMPT_TIMEOUT_MS);
+export const gemini = geminiApiKey
   ? new GoogleGenAI({ apiKey: geminiApiKey, httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } } })
   : null;
 
@@ -73,7 +73,7 @@ export const QUOTA_EXHAUSTED_REPLY = "Sorry, I've used up my AI quota for now, s
 export const AGENT_UNAVAILABLE_REPLY = "Sorry, I'm having trouble thinking right now. 🙏 Please send your message again in a minute.";
 
 // Quota (429), overload (500/503/504) or a timed-out attempt: worth trying the next model. Anything else is a real error.
-const retryable = (err: any) =>
+export const retryable = (err: any) =>
   (err instanceof ApiError && [429, 500, 503, 504].includes(err.status)) ||
   /abort|timed? ?out|fetch failed|ECONNRESET|socket/i.test(`${err?.name} ${err?.message}`);
 

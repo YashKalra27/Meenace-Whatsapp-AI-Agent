@@ -117,6 +117,12 @@ async function watchBids(phone: string, ipo: string, ids: Set<number>, until: nu
   await deliver(phone, text);
 }
 
+const GMP_STATE: Record<string, string> = {
+  saved: 'saved', same: 'saved (unchanged)', held: 'held: he must say if it is right', refused: 'not saved', unknown: 'not saved: no such IPO waiting to list on the desk',
+  other: 'no GMP in it', rejected: 'thrown away', replaced: 'confirmed by a later message'
+};
+const gmpRead = (g: any) => ({ id: g.state === 'held' ? g.id : undefined, ipo: g.name, gmp: g.gmp, range: g.low !== g.high && g.low !== null ? `${g.low} to ${g.high}` : undefined, kostak: g.kostak ?? undefined, subject_to_sauda: g.sauda ?? undefined, result: GMP_STATE[g.state] || g.state, why: g.note || undefined });
+
 export function freshness(status: any, now = Date.now()) {
   const page = status?.last_capture?.at ?? null;
   const sync = status?.last_sync ?? null;
@@ -130,7 +136,7 @@ export function freshness(status: any, now = Date.now()) {
     stale,
     note: stale
       ? 'IPO data may be stale: no page from IPO Premium in the last hour. Say so, with the time above. kalvion_ipo_sync_now asks for a fresh sync.'
-      : 'Fresh. Quote figures as of the time above.'
+      : 'Fresh. Quote figures as of the time above; GMP comes from WhatsApp groups and has its own day (gmp_as_of_day).'
   };
 }
 
@@ -169,7 +175,7 @@ export function briefIpo(r: any) {
     gmp: r.gmp,
     gmp_pct: r.gmp_pct,
     gmp_as_of_day: r.gmp_at,
-    gmp_is_latest_list_reading: r.gmp_source === 'list',
+    gmp_from: r.gmp_source === 'whatsapp' ? "the owner's WhatsApp groups" : r.gmp_source === 'list' ? 'IPO Premium, latest reading' : r.gmp_source ? 'IPO Premium, earlier reading' : undefined,
     expected_profit_per_lot: perLot,
     subscription_times: r.subscription,
     retail_subscription_times: r.sub_individual,
@@ -323,10 +329,55 @@ export const deskTools: AgentTool[] = [
       return { events: r.data.slice(0, limit).map((e: any) => ({ at: istStamp(e.at), kind: e.kind, title: e.title, text: e.body })) };
     }
   },
+  // ---------------------------------------------------------------- GMP from the owner's WhatsApp groups (owner only)
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'gmp_message',
+      description: "Record a GMP message the owner forwards, pastes, photographs or types (\"Oswal GMP 42\"). GMP comes only from his WhatsApp groups now; the iPhone link sends most of it by itself, and he forwards photos and long lists. text: the message word for word, unchanged. For a photo or PDF: every IPO line you can read in it, with its figures and column headings, one per line. Not for questions about GMP. Kalvion reads it and returns what it saved; tell him each IPO and figure, and anything held or not matched.",
+      parametersJsonSchema: { type: 'object', properties: { text: { type: 'string' }, group: { type: 'string', description: 'The WhatsApp group it came from, if he says.' } }, required: ['text'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('POST', '/api/ipo/gmp/message', { body: { text: String(args.text || ''), group: args.group || '' }, timeoutMs: 110000 });
+      if (!r.ok) return fail(r);
+      if (r.data.state === 'new') return { kept: true, note: "Kept, but not read yet: the reader is busy. Kalvion retries by itself." };
+      return { understood: r.data.summary, figures: (r.data.readings || []).map(gmpRead) };
+    }
+  },
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'gmp_feed',
+      description: "The link that brings GMP from the owner's WhatsApp groups through his iPhone: whether it is alive and when it last sent something, the latest messages and what was understood from each, and figures held for his decision. Use for \"is the GMP link working?\", \"where did this GMP come from?\", \"which GMPs need checking?\".",
+      parametersJsonSchema: { type: 'object', properties: { limit: { type: 'number', description: '1-30 messages, default 10.' } } }
+    },
+    run: async args => {
+      const r = await kalvionRequest('GET', '/api/ipo/gmp/feed', { query: { limit: Math.min(Math.max(Number(args.limit) || 10, 1), 30) } });
+      if (!r.ok) return fail(r);
+      const d = r.data;
+      return {
+        phone_linked: d.phone_linked, phone_last_sent: istStamp(d.phone_last_seen), messages_last_24h: d.last_24h, not_read_yet: d.waiting,
+        held_for_him: d.held.map((h: any) => ({ id: h.id, ipo: h.name, gmp: h.gmp, quote: h.quote, why: h.note, at: istStamp(h.at) })),
+        messages: d.messages.map((m: any) => ({ at: istStamp(m.at), group: m.grp || undefined, via: m.source === 'phone' ? 'iPhone' : 'forwarded', state: m.state === 'media' ? 'photo or file: nothing to read, he can forward it' : m.state, text: String(m.text).slice(0, 300), understood: m.summary || undefined, figures: m.readings.map(gmpRead) }))
+      };
+    }
+  },
+  {
+    ownerOnly: true,
+    declaration: {
+      name: 'gmp_review',
+      description: "The owner's decision on a held GMP figure (gmp_feed lists them with their ids): accept=true saves it, false throws it away. Only when he clearly says it is right or wrong. If he gives the correct figure instead, reject it and record his with gmp_message.",
+      parametersJsonSchema: { type: 'object', properties: { id: { type: 'number' }, accept: { type: 'boolean' } }, required: ['id', 'accept'] }
+    },
+    run: async args => {
+      const r = await kalvionRequest('POST', `/api/ipo/gmp/reads/${Math.round(Number(args.id))}`, { body: { accept: args.accept === true } });
+      return r.ok ? gmpRead(r.data) : fail(r);
+    }
+  },
   {
     declaration: {
       name: 'kalvion_ipo_sync_now',
-      description: 'Ask the IPO Premium browser (on the server) to read IPO Premium again right away: fresh GMP, subscription, bids and accounts in about a minute. Use when the data is stale or the owner asks for the latest.',
+      description: 'Ask the IPO Premium browser (on the server) to read IPO Premium again right away: fresh subscription, dates, bids and accounts in about a minute (not GMP: that comes from WhatsApp groups now). Use when the data is stale or the owner asks for the latest.',
       parametersJsonSchema: noParams
     },
     run: async () => {

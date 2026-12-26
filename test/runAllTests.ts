@@ -134,6 +134,10 @@ const fakeKalvion = http.createServer((req, res) => {
     if (u.startsWith('/api/account/positions')) return json(503, { detail: 'Upstox token expired' });
     if (u.startsWith('/api/watchlist')) return json(200, { items: 'x'.repeat(20000) });
     if (u.startsWith('/api/financer')) return json(200, { t: '2026-12-23T10:00', margin: 200000, by: { alpha: 90000 }, usable: 210000, spare: 10000, cover: 1.05, add_minimum: 0, add_for_cushion: 20000, cash: 75000, liquid: 225000, bees: 0, bought_shares: 125000, day_trades: -400, funds: 300000, total: 301000, gain: 1000, accumulator: { lots: [{ bought: '2026-12-22', units: 310, cost: 292.1, now: 295, best: 296, worth: 91450, gain: 899, gain_pct: 1, sells_under: null }], put_in: 90551, worth: 91450, booked: 0, sales: 0, last_sales: [], sales_at_a_loss: 0, buys_below_nifty: 25050 }, next_session: { day: '2026-12-24', bots: [], margin: 200000, cover: 1.05, add: 0 } });
+    if (u.startsWith('/api/ipo/gmp/key')) return json(200, { key: 'gk_abcdefghijklmnopqrstuvwxyz012345' });
+    if (u.startsWith('/api/ipo/gmp/message')) return json(200, { state: 'read', summary: 'Oswal is at 42.', readings: [{ id: 3, name: 'Oswal Cables Ltd', gmp: 42, low: 42, high: 42, kostak: null, sauda: null, state: 'saved', note: '' }] });
+    if (u.startsWith('/api/ipo/gmp/reads/7')) return json(200, { id: 7, name: 'Transline Technologies Ltd.', gmp: 190, low: 190, high: 190, kostak: null, sauda: null, state: JSON.parse(body).accept ? 'saved' : 'rejected', note: 'accepted by you' });
+    if (u.startsWith('/api/ipo/gmp/feed')) return json(200, { phone_linked: true, phone_last_seen: nowS - 60, last_24h: { read: 3 }, waiting: 0, held: [{ id: 7, at: nowS, name: 'Transline Technologies Ltd.', gmp: 190, quote: 'Trans 190', note: 'a big jump from ₹40' }], messages: [] });
     if (u.startsWith('/api/ipo/list')) return json(200, { ipos: IPOS });
     if (u.startsWith('/api/ipo/status')) return json(200, { paired: true, last_capture: { at: nowS - 300 }, last_sync: nowS - 600 });
     if (u.startsWith('/api/ipo/sync')) return json(200, { paired: true, last_capture: { at: nowS - 5 } });
@@ -290,6 +294,8 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
   assert(/Beta Tools\* \(SME\)/.test(all) && /unchanged/.test(all) && /No GMP yet: Gamma Pharma/.test(all), 'Unchanged and unquoted GMPs are said plainly');
   const main = formatDigest(d, 'mainboard')!;
   assert(/Mainboard only/.test(main) && !/Beta Tools|Epsilon/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
+  const old = formatDigest({ ...d, at: 1798309800, ipos: [{ ...d.ipos[0], status: 'closed', gmp_then: 20, gmp_now: 20, change: 0, gmp_seen: 1798309800 - 5 * 86400 }] } as any, 'all')!;
+  assert(/last heard/.test(old) && !/unchanged/.test(old), 'A GMP nobody has quoted for days is shown with its day', old);
   assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
   const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
   assert(m.day === '2026-12-01' && m.hour === 0 && m.at === Date.UTC(2026, 10, 30, 18, 30) / 1000, 'The digest day and 00:00 IST are computed in IST');
@@ -427,6 +433,9 @@ const nres: any = await (await post({ topic: 'strategy', text: '🔧 *Beta · Ro
 assert(nres?.results && Object.values(nres.results).includes('sent'), 'A bot update reaches people with the strategy alert on', JSON.stringify(nres));
 assert(/Beta · Roll 1/.test(webhookLogger.getLogs(5).find(l => l.direction === 'outbound')?.payload?.text?.body || ''), 'It goes out on WhatsApp');
 assert((await post({ topic: 'nonsense', text: 'x' })).status === 400, 'Unknown topics are refused');
+const gread = (body: unknown, token = 'NOPE') => fetch(notifyUrl.replace('notify', 'gmp-read'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Notify-Token': token }, body: JSON.stringify(body) });
+assert((await gread({ messages: [{ n: 1, text: 'x' }], ipos: [] })).status === 403, 'The GMP reader answers only Kalvion');
+assert((await gread({ messages: [] }, 'nt-test')).status === 400, 'The GMP reader wants messages');
 const fres: any = await (await post({ topic: 'funds', text: '🔴 *Financer · ADD FUNDS NOW: ₹45,000* (paper)', hold: true, key: 'financer-margin' })).json();
 assert(fres.ok && Object.keys(fres.results).length === 1, 'Financer alerts go to the owner', JSON.stringify(fres));
 const cres: any = await (await post({ topic: 'cards', text: '💳 *Card bill to pay*', hold: true, key: 'card-reminder' })).json();
@@ -466,6 +475,21 @@ await handleInboundMessage({ from: OWNER, id: 'wamid.o1', timestamp: '1', type: 
 const sentOrder = seen.filter(x => x.url === '/api/brokers/orders' && x.method === 'POST');
 assert(sentOrder.length === 1 && JSON.parse(sentOrder[0].body || '{}').account_id === 'groww-k1' && JSON.parse(sentOrder[0].body || '{}').quantity === 2, 'CONFIRM sends exactly the prepared order');
 assert(conversationStore.recent(OWNER, 3).some(m => /Order sent/.test(m.text)), 'The confirmation result is kept in the chat history');
+// GMP from the owner's WhatsApp groups
+const gm: any = await executeTool('gmp_message', { text: 'Oswal GMP 42' });
+assert(gm?.figures?.[0]?.gmp === 42 && gm.figures[0].result === 'saved', 'A forwarded GMP message is recorded', JSON.stringify(gm));
+const gf: any = await executeTool('gmp_feed', {});
+assert(gf?.phone_linked === true && gf.held_for_him?.[0]?.id === 7, 'The GMP link reports held figures');
+const gr: any = await executeTool('gmp_review', { id: 7, accept: true });
+assert(gr?.result === 'saved', 'A held figure can be accepted');
+const { parseReading } = await import('../src/agent/gmpReader.js');
+assert(parseReading('{"messages":[{"n":1,"summary":"x","readings":[]}]}', [1]).length === 1, 'A complete reading is accepted');
+let bad = 0;
+for (const t of ['not json', '{"messages":[]}', '{"messages":[{"n":2,"readings":[]}]}']) { try { parseReading(t, [1]); } catch { bad++; } }
+assert(bad === 3, 'A broken or incomplete reading is refused, so the next model is asked');
+await handleInboundMessage({ from: OWNER, id: 'wamid.gk', timestamp: '1', type: 'text', text: { body: '/gmpkey' } } as any);
+const keyLogs = JSON.stringify(webhookLogger.getLogs(12));
+assert(/Bearer gk_…/.test(keyLogs) && !/gk_abcdef/.test(keyLogs), "The iPhone's GMP key is sent but never kept in the logs");
 const finNow: any = await executeTool('financer', {});
 assert(finNow?.margin_blocked === 200000 && finNow?.add_for_15_percent_cushion === 20000, 'Financer status comes back summarised');
 assert(finNow?.holds?.shares_result_hunter_bought === 125000 && finNow?.chase_x_open_trades_pnl === -400, "Financer shows Result-Hunter's shares and Chase-X's open trades");
@@ -495,7 +519,7 @@ await executeTool('reminder_set', { text: 'Bro reminder', in_minutes: 30 }, broC
 assert(reminderStore.list(BRO).length === 1 && !reminderStore.list(OWNER).some(r => r.text === 'Bro reminder'), 'Reminders are kept per person');
 const memberLedger: any = await executeTool('ledger_read', { sheet: 'PAN Directory' }, broCtx);
 assert(memberLedger?.error === 'Only the owner can do that.' && !toolsFor(broCtx).some(t => /^ledger_/.test(t.declaration.name || '')) && !/THE LEDGER/.test(buildSystemPrompt(broCtx)), 'Members never get the Ledger (tools or prompt)');
-assert(!toolsFor(broCtx).some(t => /^financer/.test(t.declaration.name || '')) && !/Financer/.test(buildSystemPrompt(broCtx)) && memoryStore.alerts(BRO).funds === false, 'Members never get Financer (tools, prompt or alerts)');
+assert(!toolsFor(broCtx).some(t => /^(financer|gmp_)/.test(t.declaration.name || '')) && !/Financer/.test(buildSystemPrompt(broCtx)) && memoryStore.alerts(BRO).funds === false, 'Members never get Financer (tools, prompt or alerts)');
 assert(!toolsFor(broCtx).some(t => t.declaration.name === 'user_add_prepare' || t.declaration.name === 'users_list'), 'Members do not get the owner-only tools');
 assert(/Only the owner/.test(((await executeTool('user_remove_prepare', { name: 'Kabir' }, broCtx)) as any)?.error || ''), 'Owner-only tools refuse members even if called');
 assert(toolsFor(broCtx).some(t => t.declaration.name === 'message_user'), 'Members can pass a message (to the owner)');

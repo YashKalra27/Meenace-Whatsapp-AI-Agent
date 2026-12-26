@@ -6,6 +6,9 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), '
 const LOGS_FILE = path.join(DATA_DIR, 'webhook_logs.json');
 const MAX_LOGS = 500;
 
+/** The iPhone's GMP key (sent once by /gmpkey) never stays in the logs, nor in what the model sees of them. */
+const withoutKeys = <T,>(v: T): T => (v === undefined || v === null ? v : JSON.parse(JSON.stringify(v).replace(/gk_[\w-]{20,}/g, 'gk_…')));
+
 export class WebhookLogger {
   private logs: WebhookLog[] = [];
 
@@ -42,7 +45,7 @@ export class WebhookLogger {
     const fullLog: WebhookLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: Date.now(),
-      ...entry
+      ...withoutKeys(entry)
     };
 
     this.logs.unshift(fullLog);

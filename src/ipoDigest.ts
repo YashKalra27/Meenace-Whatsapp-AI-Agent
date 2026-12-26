@@ -10,7 +10,7 @@ import { deliver } from './delivery.js';
 
 export interface DigestIpo {
   id: number; name: string; segment: string; status: string; open?: string; close?: string; allotment_day?: string;
-  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null;
+  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null; gmp_seen?: number | null;
   change: number | null; profit_per_lot: number | null; gmp_pct?: number | null; subscription?: number | null;
   retail?: { category: string; allottable: number; applied: number; times?: number; chance_pct: number; one_in: number } | null;
 }
@@ -28,7 +28,7 @@ const short = (name: string) => name.replace(/\s*\((?:india|mainboard|sme)\)\s*/
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 const seg = (s: string) => (s === 'sme' ? 'SME' : s === 'mainboard' ? 'Mainboard' : s);
 
-function gmpLine(i: DigestIpo, showSegment: boolean): string {
+function gmpLine(i: DigestIpo, showSegment: boolean, at: number): string {
   const tag = showSegment ? ` (${seg(i.segment)})` : '';
   const when = i.status === 'open' ? `open, closes ${dayLabel(i.close!)}` : i.status === 'upcoming' ? (i.open ? `opens ${dayLabel(i.open)}` : 'upcoming') : `closed, lists ${i.listing ? dayLabel(i.listing) : 'soon'}`;
   let move: string;
@@ -36,6 +36,8 @@ function gmpLine(i: DigestIpo, showSegment: boolean): string {
   else if (i.gmp_then === null) move = `GMP *${inr(i.gmp_now)}* (first quote)`;
   else if (i.change === 0) move = `GMP *${inr(i.gmp_now)}*, unchanged`;
   else move = `GMP ${inr(i.gmp_then)} → *${inr(i.gmp_now)}* (${i.change! > 0 ? '▲' : '▼'} ${inr(Math.abs(i.change!))})`;
+  // GMP comes from WhatsApp groups now, so a figure can be days old: say so instead of calling it unchanged
+  if (i.gmp_now !== null && i.gmp_seen && at - i.gmp_seen > 86_400) move = `GMP *${inr(i.gmp_now)}* (last heard ${dayLabel(new Date(i.gmp_seen * 1000 + IST_MS).toISOString().slice(0, 10))})`;
   const parts = [move];
   if (i.profit_per_lot !== null && i.gmp_now !== null) parts.push(`${inr(i.profit_per_lot)} per lot${i.lot_size ? ` of ${i.lot_size}` : ''}`);
   if (i.retail) parts.push(i.retail.chance_pct >= 100 ? `retail: every application gets a lot so far` : `retail chance *${i.retail.chance_pct}%* (1 in ${i.retail.one_in}, ${i.retail.applied.toLocaleString('en-IN')} applications for ${i.retail.allottable.toLocaleString('en-IN')} lots)`);
@@ -57,7 +59,7 @@ export function formatDigest(d: Digest, segment: IpoSegment = 'all'): string | n
   const head = `📈 *IPO desk, ${dayLabel(d.day)}*${segment !== 'all' ? ` (${seg(segment)} only)` : ''}\n_GMP change over the last 24 hours, as of 12:00 am_`;
   const blocks = [head];
   if (today.length) blocks.push(`*Today*\n${today.join('\n')}`);
-  if (quoted.length) blocks.push(`*GMP*\n${quoted.map(i => gmpLine(i, showSeg)).join('\n')}`);
+  if (quoted.length) blocks.push(`*GMP*\n${quoted.map(i => gmpLine(i, showSeg, d.at)).join('\n')}`);
   if (unquoted.length) blocks.push(`_No GMP yet: ${unquoted.map(i => short(i.name)).join(', ')}_`);
   if (!quoted.length && !today.length) blocks.push('No IPOs on the desk right now.');
   return blocks.join('\n\n');
