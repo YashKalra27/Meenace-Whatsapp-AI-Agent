@@ -70,7 +70,7 @@ export function tradeBot(b: any) {
   const trade = (t: any) => {
     const qty = `${t.side === 'sell' ? 'Sold' : 'Bought'} ${t.qty} ${t.symbol}${t.strategy ? ` (${t.strategy})` : ''}`;
     return t.status === 'open'
-      ? `OPEN since ${t.entry_t}: ${qty} @ ${t.entry}, now ${t.mark ?? 'unpriced'}, P&L ${t.open_pnl ?? 'unknown'} before charges${t.stop_level != null ? `, stop if ${String(t.symbol).split(' ')[0]} reaches ${t.stop_level}` : t.stop != null ? `, stop ${t.stop}` : ''}${t.target ? `, target ${t.target}` : ''}${t.nifty_target ? `, waiting for ${String(t.symbol).startsWith('NIFTY ') ? 'Nifty' : 'the share price to reach'} ${t.nifty_target}, out by ${t.last_exit} at the latest` : ''}`
+      ? `OPEN since ${t.entry_t}: ${qty} @ ${t.entry}, now ${t.mark ?? 'unpriced'}, P&L ${t.open_pnl ?? 'unknown'} before charges${t.stop_level != null ? `, stop if ${String(t.symbol).split(' ')[0]} reaches ${t.stop_level}` : t.stop != null ? `, stop ${t.stop}` : ''}${t.target ? `, target ${t.target}` : ''}${t.nifty_target ? `, waiting for ${String(t.symbol).startsWith('NIFTY ') ? 'Nifty' : 'the share price to reach'} ${t.nifty_target}, out by ${t.last_exit} at the latest` : ''}${t.nifty_stop ? `, bought back if a half-hour candle closes with Nifty under ${t.nifty_stop}, out by ${t.last_exit} at the latest` : ''}`
       : `${t.day}: ${qty} @ ${t.entry} (${at(t.entry_t, t.day)}) → ${t.exit} (${at(t.exit_t, t.day)}), ${t.why}, net ${t.net > 0 ? '+' : ''}${t.net}`;
   };
   const checked = b.name === 'Chase-X' ? (b.days || []).slice(0, 7).map((d: any) =>
