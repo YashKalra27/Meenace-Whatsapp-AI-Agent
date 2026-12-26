@@ -133,7 +133,7 @@ const fakeKalvion = http.createServer((req, res) => {
     const u = req.url || '';
     if (u.startsWith('/api/account/positions')) return json(503, { detail: 'Upstox token expired' });
     if (u.startsWith('/api/watchlist')) return json(200, { items: 'x'.repeat(20000) });
-    if (u.startsWith('/api/financer')) return json(200, { t: '2026-12-23T10:00', margin: 200000, by: { alpha: 90000 }, usable: 210000, spare: 10000, cover: 1.05, add_minimum: 0, add_for_cushion: 20000, cash: 75000, liquid: 225000, bees: 0, funds: 300000, total: 301000, gain: 1000, next_session: { day: '2026-12-24', bots: [], margin: 200000, cover: 1.05, add: 0 } });
+    if (u.startsWith('/api/financer')) return json(200, { t: '2026-12-23T10:00', margin: 200000, by: { alpha: 90000 }, usable: 210000, spare: 10000, cover: 1.05, add_minimum: 0, add_for_cushion: 20000, cash: 75000, liquid: 225000, bees: 0, funds: 300000, total: 301000, gain: 1000, accumulator: { lots: [{ bought: '2026-12-22', units: 310, cost: 292.1, now: 295, best: 296, worth: 91450, gain: 899, gain_pct: 1, sells_under: null }], put_in: 90551, worth: 91450, booked: 0, sales: 0, last_sales: [], sales_at_a_loss: 0, buys_below_nifty: 25050 }, next_session: { day: '2026-12-24', bots: [], margin: 200000, cover: 1.05, add: 0 } });
     if (u.startsWith('/api/ipo/list')) return json(200, { ipos: IPOS });
     if (u.startsWith('/api/ipo/status')) return json(200, { paired: true, last_capture: { at: nowS - 300 }, last_sync: nowS - 600 });
     if (u.startsWith('/api/ipo/sync')) return json(200, { paired: true, last_capture: { at: nowS - 5 } });
@@ -468,6 +468,7 @@ assert(sentOrder.length === 1 && JSON.parse(sentOrder[0].body || '{}').account_i
 assert(conversationStore.recent(OWNER, 3).some(m => /Order sent/.test(m.text)), 'The confirmation result is kept in the chat history');
 const finNow: any = await executeTool('financer', {});
 assert(finNow?.margin_blocked === 200000 && finNow?.add_for_15_percent_cushion === 20000, 'Financer status comes back summarised');
+assert(/310 bought 2026-12-22/.test(String(finNow?.niftybees_accumulator?.lots_held)) && finNow?.niftybees_accumulator?.buys_when_nifty_closes_below === 25050, 'The NiftyBees accumulator is told lot by lot', JSON.stringify(finNow?.niftybees_accumulator));
 const finAdd: any = await executeTool('financer_funds', { amount: 50000 });
 const finPost = seen.filter(x => x.url === '/api/financer/funds').pop();
 assert(finAdd?.recorded === 50000 && finPost?.method === 'POST' && JSON.parse(finPost?.body || '{}').amount === 50000, 'Money added to Financer is posted to Kalvion');

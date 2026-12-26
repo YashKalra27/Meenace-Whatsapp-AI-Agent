@@ -51,7 +51,13 @@ export function financerView(d: any) {
     paper: true, as_of: d.t, margin_blocked: d.margin, by_strategy: d.by, pool_covers: d.usable, spare: d.spare, cover: d.cover === null ? 'no margin blocked' : `${d.cover}x`,
     add_now_to_stop_a_margin_call: d.add_minimum || 0, add_for_15_percent_cushion: d.add_for_cushion || 0,
     holds: { cash: d.cash, liquid_etf: d.liquid, niftybees: d.bees, family_shares_after_haircut: d.shares_after_haircut },
-    money_put_in: d.funds, worth_now: d.total, gain: d.gain, today: d.day, next_niftybees_step_below_nifty: d.next_niftybees_below,
+    money_put_in: d.funds, worth_now: d.total, gain: d.gain, today: d.day,
+    niftybees_accumulator: d.accumulator ? {
+      rule: 'buys near the close when Nifty is more than 2 SD under its 21-day average, sells a lot only at a profit (4% up, then 1.8% off its best), never under cost',
+      lots_held: d.accumulator.lots?.length ? d.accumulator.lots.map((l: any) => `${l.units} bought ${l.bought} at ${l.cost}, now ${l.now}: ${l.gain > 0 ? '+' : ''}${l.gain} (${l.gain_pct}%)${l.sells_under ? `, sells under ${l.sells_under}` : ''}`) : 'none yet',
+      profit_booked: d.accumulator.booked, lots_sold: d.accumulator.sales, sold_at_a_loss: d.accumulator.sales_at_a_loss, last_sales: d.accumulator.last_sales?.length ? d.accumulator.last_sales : undefined,
+      buys_when_nifty_closes_below: d.accumulator.buys_below_nifty, why_not_today: d.accumulator.why_not ?? undefined
+    } : undefined,
     next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add } : undefined
   };
 }
@@ -589,7 +595,7 @@ export const deskTools: AgentTool[] = [
     ownerOnly: true,
     declaration: {
       name: 'financer',
-      description: "Financer, the paper margin pool under Alpha, Beta and Delta: margin blocked now and by strategy, how much the pool covers (cover 1.00 = exactly enough, under 1.15 = add funds soon), money to add if any, what the pool holds, its gain, and the next session's expected margin. Use for margin used or left, \"do I need to add funds?\", or how Financer is doing.",
+      description: "Financer, the paper margin pool under Alpha, Beta and Delta: margin blocked now and by strategy, how much the pool covers (cover 1.00 = exactly enough, under 1.15 = add funds soon), money to add if any, what the pool holds, its gain, and the next session's expected margin; also its NiftyBees accumulator: lots held, profit booked, the Nifty level where it buys next. Use for margin used or left, \"do I need to add funds?\", \"any NiftyBees bought?\", or how Financer is doing.",
       parametersJsonSchema: noParams
     },
     run: async () => {
