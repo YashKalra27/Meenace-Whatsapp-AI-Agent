@@ -135,8 +135,8 @@ const fakeKalvion = http.createServer((req, res) => {
     if (u.startsWith('/api/watchlist')) return json(200, { items: 'x'.repeat(20000) });
     if (u.startsWith('/api/financer')) return json(200, { t: '2026-12-23T10:00', margin: 200000, by: { alpha: 90000 }, usable: 210000, spare: 10000, cover: 1.05, add_minimum: 0, add_for_cushion: 20000, cash: 75000, liquid: 225000, bees: 0, bought_shares: 125000, day_trades: -400, funds: 300000, total: 301000, gain: 1000, accumulator: { lots: [{ bought: '2026-12-22', units: 310, cost: 292.1, now: 295, best: 296, worth: 91450, gain: 899, gain_pct: 1, sells_under: null }], put_in: 90551, worth: 91450, booked: 0, sales: 0, last_sales: [], sales_at_a_loss: 0, buys_below_nifty: 25050 }, next_session: { day: '2026-12-24', bots: [], margin: 200000, cover: 1.05, add: 0 } });
     if (u.startsWith('/api/ipo/gmp/key')) return json(200, { key: 'gk_abcdefghijklmnopqrstuvwxyz012345' });
-    if (u.startsWith('/api/ipo/gmp/message')) return json(200, { state: 'read', summary: 'Oswal is at 42.', readings: [{ id: 3, name: 'Oswal Cables Ltd', gmp: 42, low: 42, high: 42, kostak: null, sauda: null, state: 'saved', note: '' }] });
-    if (u.startsWith('/api/ipo/gmp/reads/7')) return json(200, { id: 7, name: 'Transline Technologies Ltd.', gmp: 190, low: 190, high: 190, kostak: null, sauda: null, state: JSON.parse(body).accept ? 'saved' : 'rejected', note: 'accepted by you' });
+    if (u.startsWith('/api/ipo/gmp/message')) return json(200, { state: 'read', summary: 'Oswal is at 42.', readings: [{ id: 3, name: 'Oswal Cables Ltd', gmp: 42, low: 42, high: 42, side: null, rates: [{ kind: 'subject', who: 'bhni', unit: 'share', day: 'first', low: 30, high: 30, quote: 'S2 30' }], state: 'saved', note: '' }] });
+    if (u.startsWith('/api/ipo/gmp/reads/7')) return json(200, { id: 7, name: 'Transline Technologies Ltd.', gmp: 190, low: 190, high: 190, side: null, rates: [], state: JSON.parse(body).accept ? 'saved' : 'rejected', note: 'accepted by you' });
     if (u.startsWith('/api/ipo/gmp/feed')) return json(200, { phone_linked: true, phone_last_seen: nowS - 60, last_24h: { read: 3 }, waiting: 0, held: [{ id: 7, at: nowS, name: 'Transline Technologies Ltd.', gmp: 190, quote: 'Trans 190', note: 'a big jump from ₹40' }], messages: [] });
     if (u.startsWith('/api/ipo/list')) return json(200, { ipos: IPOS });
     if (u.startsWith('/api/ipo/status')) return json(200, { paired: true, last_capture: { at: nowS - 300 }, last_sync: nowS - 600 });
@@ -294,8 +294,8 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
   assert(/Beta Tools\* \(SME\)/.test(all) && /unchanged/.test(all) && /No GMP yet: Gamma Pharma/.test(all), 'Unchanged and unquoted GMPs are said plainly');
   const main = formatDigest(d, 'mainboard')!;
   assert(/Mainboard only/.test(main) && !/Beta Tools|Epsilon/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
-  const old = formatDigest({ ...d, at: 1798309800, ipos: [{ ...d.ipos[0], status: 'closed', gmp_then: 20, gmp_now: 20, change: 0, gmp_seen: 1798309800 - 5 * 86400 }] } as any, 'all')!;
-  assert(/last heard/.test(old) && !/unchanged/.test(old), 'A GMP nobody has quoted for days is shown with its day', old);
+  const old = formatDigest({ ...d, at: 1798309800, ipos: [{ ...d.ipos[0], status: 'closed', gmp_then: 20, gmp_now: 20, change: 0, gmp_seen: 1798309800 - 5 * 86400, gmp_group: 'GMP One' }] } as any, 'all')!;
+  assert(/not heard in the last day/.test(old) && /GMP One, 22 Dec/.test(old) && !/unchanged/.test(old), 'A GMP nobody has quoted for days is shown with its group and time', old);
   assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
   const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
   assert(m.day === '2026-12-01' && m.hour === 0 && m.at === Date.UTC(2026, 10, 30, 18, 30) / 1000, 'The digest day and 00:00 IST are computed in IST');
@@ -482,6 +482,12 @@ const gf: any = await executeTool('gmp_feed', {});
 assert(gf?.phone_linked === true && gf.held_for_him?.[0]?.id === 7, 'The GMP link reports held figures');
 const gr: any = await executeTool('gmp_review', { id: 7, accept: true });
 assert(gr?.result === 'saved', 'A held figure can be accepted');
+{
+  const { briefIpo, rateText } = await import('../src/tools/desk.js');
+  const b: any = briefIpo({ id: 1, name: 'Transline', gmp: 40, gmp_source: 'whatsapp', gmp_group: 'GMP One', gmp_seen: 1798375223, rates: [{ kind: 'subject', who: 'bhni', unit: 'share', day: 'first', low: 10, high: 10, at: 1798375223, grp: 'GMP Two' }] });
+  assert(b.gmp_from === 'WhatsApp group: GMP One' && !!b.gmp_last_received && b.application_rates[0].from === 'WhatsApp group: GMP Two' && !!b.application_rates[0].last_received, 'Every GMP and application rate carries its group and when it was last received', JSON.stringify(b));
+  assert(rateText({ kind: 'bhni', who: null, unit: 'application', day: null, low: 3900, high: 4200 }) === 'BHNI application: ₹3,900 to ₹4,200' && /S2.*BHNI.*first-day.*₹10 a share/.test(b.application_rates[0].rate), 'Application rates read in plain words', b.application_rates[0].rate);
+}
 const { parseReading } = await import('../src/agent/gmpReader.js');
 assert(parseReading('{"messages":[{"n":1,"summary":"x","readings":[]}]}', [1]).length === 1, 'A complete reading is accepted');
 let bad = 0;

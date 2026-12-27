@@ -10,7 +10,7 @@ import { deliver } from './delivery.js';
 
 export interface DigestIpo {
   id: number; name: string; segment: string; status: string; open?: string; close?: string; allotment_day?: string;
-  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null; gmp_seen?: number | null;
+  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null; gmp_seen?: number | null; gmp_seen_day?: string | null; gmp_group?: string | null;
   change: number | null; profit_per_lot: number | null; gmp_pct?: number | null; subscription?: number | null;
   retail?: { category: string; allottable: number; applied: number; times?: number; chance_pct: number; one_in: number } | null;
 }
@@ -26,6 +26,7 @@ const LAST_SEND_HOUR = 9;
 const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const short = (name: string) => name.replace(/\s*\((?:india|mainboard|sme)\)\s*/gi, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(?:private\s+)?(?:limited|ltd\.?)$/i, '');
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+const stamp = (t: number) => new Date(t * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 const seg = (s: string) => (s === 'sme' ? 'SME' : s === 'mainboard' ? 'Mainboard' : s);
 
 function gmpLine(i: DigestIpo, showSegment: boolean, at: number): string {
@@ -37,8 +38,10 @@ function gmpLine(i: DigestIpo, showSegment: boolean, at: number): string {
   else if (i.change === 0) move = `GMP *${inr(i.gmp_now)}*, unchanged`;
   else move = `GMP ${inr(i.gmp_then)} → *${inr(i.gmp_now)}* (${i.change! > 0 ? '▲' : '▼'} ${inr(Math.abs(i.change!))})`;
   // GMP comes from WhatsApp groups now, so a figure can be days old: say so instead of calling it unchanged
-  if (i.gmp_now !== null && i.gmp_seen && at - i.gmp_seen > 86_400) move = `GMP *${inr(i.gmp_now)}* (last heard ${dayLabel(new Date(i.gmp_seen * 1000 + IST_MS).toISOString().slice(0, 10))})`;
+  const heard = i.gmp_seen_day ? Date.parse(`${i.gmp_seen_day}T23:59:00+05:30`) / 1000 : i.gmp_seen;
+  if (i.gmp_now !== null && heard && at - heard > 86_400) move = `GMP *${inr(i.gmp_now)}*, not heard in the last day`;
   const parts = [move];
+  if (i.gmp_now !== null && heard) parts.push(`${i.gmp_group || 'IPO Premium'}, ${i.gmp_seen_day ? dayLabel(i.gmp_seen_day) : stamp(heard)}`);      // which group, and when it was last heard
   if (i.profit_per_lot !== null && i.gmp_now !== null) parts.push(`${inr(i.profit_per_lot)} per lot${i.lot_size ? ` of ${i.lot_size}` : ''}`);
   if (i.retail) parts.push(i.retail.chance_pct >= 100 ? `retail: every application gets a lot so far` : `retail chance *${i.retail.chance_pct}%* (1 in ${i.retail.one_in}, ${i.retail.applied.toLocaleString('en-IN')} applications for ${i.retail.allottable.toLocaleString('en-IN')} lots)`);
   return `• *${short(i.name)}*${tag}, ${when}\n  ${parts.join(' · ')}`;

@@ -119,9 +119,15 @@ async function watchBids(phone: string, ipo: string, ids: Set<number>, until: nu
 
 const GMP_STATE: Record<string, string> = {
   saved: 'saved', same: 'saved (unchanged)', held: 'held: he must say if it is right', refused: 'not saved', unknown: 'not saved: no such IPO waiting to list on the desk',
-  other: 'no GMP in it', rejected: 'thrown away', replaced: 'confirmed by a later message'
+  other: 'application rates saved; no GMP in it', rejected: 'thrown away', replaced: 'confirmed by a later message'
 };
-const gmpRead = (g: any) => ({ id: g.state === 'held' ? g.id : undefined, ipo: g.name, gmp: g.gmp, range: g.low !== g.high && g.low !== null ? `${g.low} to ${g.high}` : undefined, kostak: g.kostak ?? undefined, subject_to_sauda: g.sauda ?? undefined, result: GMP_STATE[g.state] || g.state, why: g.note || undefined });
+const RATE: Record<string, string> = { subject: 'Subject to allotment (S2)', bhni: 'BHNI application', shni: 'SHNI application', retail: 'Retail (mini) application' };
+const WHO: Record<string, string> = { bhni: 'BHNI', shni: 'SHNI', retail: 'retail', any: 'any application' };
+const rupee = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+/** One application rate in words: "Subject to allotment (S2), BHNI, first-day bidding: ₹10 a share". */
+export const rateText = (x: any) => [RATE[x.kind] || x.kind, x.who && WHO[x.who], x.day && `${x.day}-day bidding`].filter(Boolean).join(', ')
+  + `: ${x.low === x.high ? rupee(x.low) : `${rupee(x.low)} to ${rupee(x.high)}`}${x.unit === 'share' ? ' a share' : x.unit === 'lot' ? ' a lot' : ''}`;
+const gmpRead = (g: any) => ({ id: g.state === 'held' ? g.id : undefined, ipo: g.name, gmp: g.gmp, range: g.low !== g.high && g.low !== null ? `${g.low} to ${g.high}` : undefined, side: g.side ? `${g.side} only` : undefined, other_rates: g.rates?.length ? g.rates.map((x: any) => rateText(x)) : undefined, result: GMP_STATE[g.state] || g.state, why: g.note || undefined });
 
 export function freshness(status: any, now = Date.now()) {
   const page = status?.last_capture?.at ?? null;
@@ -136,7 +142,7 @@ export function freshness(status: any, now = Date.now()) {
     stale,
     note: stale
       ? 'IPO data may be stale: no page from IPO Premium in the last hour. Say so, with the time above. kalvion_ipo_sync_now asks for a fresh sync.'
-      : 'Fresh. Quote figures as of the time above; GMP comes from WhatsApp groups and has its own day (gmp_as_of_day).'
+      : 'Fresh. Quote figures as of the time above; GMP and application rates come from WhatsApp groups: with each one, give its group (gmp_from, from) and when it was last received.'
   };
 }
 
@@ -175,7 +181,10 @@ export function briefIpo(r: any) {
     gmp: r.gmp,
     gmp_pct: r.gmp_pct,
     gmp_as_of_day: r.gmp_at,
-    gmp_from: r.gmp_source === 'whatsapp' ? "the owner's WhatsApp groups" : r.gmp_source === 'list' ? 'IPO Premium, latest reading' : r.gmp_source ? 'IPO Premium, earlier reading' : undefined,
+    gmp_side: r.gmp_side ? `${r.gmp_side} only` : undefined,
+    gmp_last_received: r.gmp_seen ? istStamp(r.gmp_seen) : undefined,
+    gmp_from: r.gmp_source === 'whatsapp' ? `WhatsApp group: ${r.gmp_group || 'name not given'}` : r.gmp_source === 'list' ? 'IPO Premium, latest reading' : r.gmp_source ? 'IPO Premium, earlier reading' : undefined,
+    application_rates: r.rates?.length ? r.rates.map((x: any) => ({ rate: rateText(x), from: `WhatsApp group: ${x.grp || 'name not given'}`, last_received: istStamp(x.at) })) : undefined,
     expected_profit_per_lot: perLot,
     subscription_times: r.subscription,
     retail_subscription_times: r.sub_individual,
