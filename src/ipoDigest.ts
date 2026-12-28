@@ -61,7 +61,11 @@ function gmpLine(i: DigestIpo, showSegment: boolean, at: number): string {
   if (i.gmp_now !== null && heard) parts.push(`${i.gmp_group || 'IPO Premium'}, ${i.gmp_seen_day ? dayLabel(i.gmp_seen_day) : stamp(heard)}`);      // which group, and when it was last heard
   if (i.profit_per_lot !== null && i.gmp_now !== null) parts.push(`${inr(i.profit_per_lot)} per lot${i.lot_size ? ` of ${i.lot_size}` : ''}${i.gmp_side === 'seller' ? ' [SELLER]' : ''}`);
   if (i.retail) parts.push(i.retail.chance_pct >= 100 ? `retail: every application gets a lot so far` : `retail chance *${i.retail.chance_pct}%* (1 in ${i.retail.one_in}, ${i.retail.applied.toLocaleString('en-IN')} applications for ${i.retail.allottable.toLocaleString('en-IN')} lots)`);
-  if (i.gmp_side !== 'seller' && i.gmp_seller) parts.splice(1, 0, `seller ${inr(i.gmp_seller.value)}`);
+  const seller = i.gmp_side !== 'seller' ? i.gmp_seller : null;
+  if (seller) {                                                          // the seller's side often comes from another message: then it carries its own group and time
+    const together = seller.at === i.gmp_seen && seller.grp === i.gmp_group;
+    parts.splice(together ? 1 : Math.min(2, parts.length), 0, `seller ${inr(seller.value)}${together ? '' : ` (${seller.grp || 'WhatsApp group'}, ${stamp(seller.at)})`}`);
+  }
   return [`• *${short(i.name)}*${tag}, ${when}`, parts.join(' · '), ...appRates(i)].join('\n  ');
 }
 

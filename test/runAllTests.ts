@@ -299,7 +299,7 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
   const at = 1798309800, rate = (low: number, unit: string, day: string | null) => ({ low, high: low, unit, day, at: at - 7200, grp: 'GMP One' });
   const rates = formatDigest({ ...d, at, ipos: [{ ...d.ipos[0], gmp_then: null, gmp_now: 7, change: null, profit_per_lot: 546, gmp_side: 'seller', gmp_seen: at - 3600, gmp_group: 'GMP One', app_rates: { mini: { fix: rate(300, 'application', null), s2: null }, bhni: { fix: null, s2: rate(10, 'share', 'first') } } },
     { ...d.ipos[2], app_rates: { mini: { fix: null, s2: null }, bhni: { fix: rate(2300, 'application', 'first'), s2: null } } }, { ...d.ipos[1], gmp_seller: { value: 5, at, grp: 'GMP One' } }] } as any, 'all')!;
-  assert(/🔴 GMP \*₹7 \[SELLER\]\*, no buyer/.test(rates) && /₹546 per lot of 78 \[SELLER\]/.test(rates) && /· seller ₹5 ·/.test(rates), 'A seller-only GMP is marked, and a seller price stands beside the buyer price', rates);
+  assert(/🔴 GMP \*₹7 \[SELLER\]\*, no buyer/.test(rates) && /₹546 per lot of 78 \[SELLER\]/.test(rates) && /· seller ₹5 \(GMP One, /.test(rates), 'A seller-only GMP is marked, and a seller price from another message carries its own group and time', rates);
   assert(/Mini fix \*₹300\* \(GMP One, /.test(rates) && /BHNI subject to \*₹10\* a share, first day \(GMP One, /.test(rates) && /Gamma Pharma[\s\S]*GMP not quoted yet[\s\S]*BHNI fix \*₹2,300\*/.test(rates), 'Mini and BHNI rates are in the digest with their group and time');
   assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
   const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
