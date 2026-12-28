@@ -184,7 +184,7 @@ export function briefIpo(r: any) {
     gmp_is: r.gmp_side === 'seller' ? `SELLER ONLY, nobody is buying: write it as "🔴 ${rupee(r.gmp)} [SELLER]"` : r.gmp_source === 'whatsapp' ? "the buyer's price, which is what he can sell at" : undefined,
     gmp_seller_side: r.gmp_side !== 'seller' && r.gmp_seller ? `${rupee(r.gmp_seller.value)}, ${r.gmp_seller.grp || 'group not named'}, last received ${istStamp(r.gmp_seller.at)}` : undefined,
     gmp_last_received: r.gmp_seen ? istStamp(r.gmp_seen) : undefined,
-    gmp_from: r.gmp_source === 'whatsapp' ? `WhatsApp group: ${r.gmp_group || 'name not given'}` : r.gmp_source === 'list' ? 'IPO Premium, latest reading' : r.gmp_source ? 'IPO Premium, earlier reading' : undefined,
+    gmp_from: r.gmp_source === 'whatsapp' ? `WhatsApp group: ${r.gmp_group || 'name not given'}` : r.gmp_source ? 'IPO Premium, before it stopped publishing GMP on 21 Dec 2026' : undefined,
     application_rates: r.rates?.length ? r.rates.map((x: any) => ({ rate: rateText(x), from: `WhatsApp group: ${x.grp || 'name not given'}`, last_received: istStamp(x.at) })) : undefined,
     expected_profit_per_lot: perLot === null ? null : r.gmp_side === 'seller' ? `🔴 ${rupee(perLot)} [SELLER], at the seller's price: no buyer yet` : perLot,
     subscription_times: r.subscription,

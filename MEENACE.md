@@ -61,7 +61,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses) |
 | `src/actions/pending.ts` | `CONFIRM <code>` flow (per person, 5 minutes) for bids, orders, cancels and members |
 | `src/scheduler.ts` | Sends due reminders (to whoever set them) and new IPO events (per person's alert settings) |
-| `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`): GMP 24 h ago vs now, profit per lot, retail odds (application-wise), the day's opens/closes/allotments/listings; per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
+| `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`), in short blocks by stage: TODAY, OPEN NOW, OPENING SOON, LISTING SOON. Each IPO: GMP and its move in 24 h, profit per lot, retail odds, Mini and BHNI rates heard in the last 2 days, then one line naming the WhatsApp group and time of each figure. One emoji per section, no more. Per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
 | `src/whatsapp/media.ts` | Downloads photos, voice notes and documents for Gemini; voice notes are transcribed first so commands can be spoken |
 | `src/conversation/store.ts` | Per-phone chat history (last 50 kept) |
 | `src/conversation/context.ts` | What the model sees of the past: the last 3 hours as a chat; older messages as dated notes **without their figures** (old numbers used to be repeated as current); and the updates Meenace pushed by itself in the last 12 hours |

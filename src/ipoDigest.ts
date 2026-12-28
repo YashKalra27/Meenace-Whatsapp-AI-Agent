@@ -5,13 +5,13 @@ import { deliver } from './delivery.js';
 
 // The once-a-day IPO message (alert `ipo_digest`), sent at 00:00 IST: each IPO not yet listed with its GMP 24 hours ago
 // and now, the profit per lot at today's GMP, the retail odds for open ones (application-wise figures), and what opens,
-// closes, allots and lists on the new day. Each person sees the IPOs of their segment (Yash: mainboard only).
+// closes, allots and lists on the new day. GMP and application rates come from the owner's WhatsApp groups only, and each names its group and time. Each person sees the IPOs of their segment (Yash: mainboard only).
 // Data: Kalvion GET /api/ipo/digest?at=<epoch> (backend/kalvion/ipo/service.py, daily_digest).
 
 interface AppRate { low: number; high: number; unit: string; day: string | null; at: number; grp: string | null }
 export interface DigestIpo {
   id: number; name: string; segment: string; status: string; open?: string; close?: string; allotment_day?: string;
-  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null; gmp_seen?: number | null; gmp_seen_day?: string | null; gmp_group?: string | null; gmp_side?: 'seller' | null; gmp_seller?: { value: number; at: number; grp: string | null } | null;
+  listing?: string; price_high?: number; lot_size?: number; gmp_then: number | null; gmp_now: number | null; gmp_seen?: number | null; gmp_group?: string | null; gmp_side?: 'seller' | null; gmp_seller?: { value: number; at: number; grp: string | null } | null;
   app_rates?: Record<'mini' | 'bhni', { fix: AppRate | null; s2: AppRate | null }> | null;
   change: number | null; profit_per_lot: number | null; gmp_pct?: number | null; subscription?: number | null;
   retail?: { category: string; allottable: number; applied: number; times?: number; chance_pct: number; one_in: number } | null;
@@ -25,70 +25,101 @@ const IST_MS = 19_800_000;
 /** Catch-up window: a digest missed at 00:00 (Meenace restarting) still goes out until 09:00 IST, never later. */
 const LAST_SEND_HOUR = 9;
 
-const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const inr = (v: number) => `₹${v.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
 const short = (name: string) => name.replace(/\s*\((?:india|mainboard|sme)\)\s*/gi, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(?:private\s+)?(?:limited|ltd\.?)$/i, '');
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
-const stamp = (t: number) => new Date(t * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 const seg = (s: string) => (s === 'sme' ? 'SME' : s === 'mainboard' ? 'Mainboard' : s);
 
-/** The rates for applications he follows, each with its group and time: "Mini ₹300 fix (Ajay Uncle, 28 Dec, 9:28 am)". */
+/** An application rate his groups have not repeated in this long is left out: it no longer says what a deal is worth. */
+const RATE_KEEP_S = 2 * 86_400;
+const RATES = [['mini', 'Mini'], ['bhni', 'BHNI']] as const;
+const clock = (t: number) => new Date(t * 1000).toLocaleString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+const dateOf = (t: number) => new Date(t * 1000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+/** "Mini: *₹300* fixed · *₹9* a share subject to (first day)": one line for each sort of application. */
 function appRates(i: DigestIpo): string[] {
-  const out: string[] = [];
-  for (const [k, name] of [['mini', 'Mini'], ['bhni', 'BHNI']] as const) {
+  return RATES.flatMap(([k, name]) => {
     const v = i.app_rates?.[k];
-    for (const [r, what] of [[v?.fix, 'fix'], [v?.s2, 'subject to']] as const) {
-      if (!r) continue;
-      const per = r.unit === 'share' ? ' a share' : r.unit === 'lot' ? ' a lot' : '';
-      out.push(`${name} ${what} *${inr(r.low)}${r.high !== r.low ? `-${r.high}` : ''}*${per}${r.day ? `, ${r.day} day` : ''} (${r.grp || 'WhatsApp group'}, ${stamp(r.at)})`);
-    }
-  }
-  return out;
+    const say = (r: AppRate | null | undefined, what: string) => r ? [`*${inr(r.low)}${r.high !== r.low ? ` to ${inr(r.high)}` : ''}*${r.unit === 'share' ? ' a share' : r.unit === 'lot' ? ' a lot' : ''} ${what}${r.day ? ` (${r.day} day)` : ''}`] : [];
+    const all = [...say(v?.fix, 'fixed'), ...say(v?.s2, 'subject to')];
+    return all.length ? [`${name}: ${all.join(' · ')}`] : [];
+  });
 }
 
-function gmpLine(i: DigestIpo, showSegment: boolean, at: number): string {
-  const tag = showSegment ? ` (${seg(i.segment)})` : '';
-  const when = i.status === 'open' ? `open, closes ${dayLabel(i.close!)}` : i.status === 'upcoming' ? (i.open ? `opens ${dayLabel(i.open)}` : 'upcoming') : `closed, lists ${i.listing ? dayLabel(i.listing) : 'soon'}`;
-  let move: string;
-  if (i.gmp_now === null) move = 'GMP not quoted yet';
-  else if (i.gmp_side === 'seller') move = `🔴 GMP *${inr(i.gmp_now)} [SELLER]*, no buyer`;
-  else if (i.gmp_then === null) move = `GMP *${inr(i.gmp_now)}* (first quote)`;
-  else if (i.change === 0) move = `GMP *${inr(i.gmp_now)}*, unchanged`;
-  else move = `GMP ${inr(i.gmp_then)} → *${inr(i.gmp_now)}* (${i.change! > 0 ? '▲' : '▼'} ${inr(Math.abs(i.change!))})`;
-  // GMP comes from WhatsApp groups now, so a figure can be days old: say so instead of calling it unchanged
-  const heard = i.gmp_seen_day ? Date.parse(`${i.gmp_seen_day}T23:59:00+05:30`) / 1000 : i.gmp_seen;
-  if (i.gmp_now !== null && heard && at - heard > 86_400) move = i.gmp_side === 'seller' ? `${move}, not heard in the last day` : `GMP *${inr(i.gmp_now)}*, not heard in the last day`;
-  const parts = [move];
-  if (i.gmp_now !== null && heard) parts.push(`${i.gmp_group || 'IPO Premium'}, ${i.gmp_seen_day ? dayLabel(i.gmp_seen_day) : stamp(heard)}`);      // which group, and when it was last heard
-  if (i.profit_per_lot !== null && i.gmp_now !== null) parts.push(`${inr(i.profit_per_lot)} per lot${i.lot_size ? ` of ${i.lot_size}` : ''}${i.gmp_side === 'seller' ? ' [SELLER]' : ''}`);
-  if (i.retail) parts.push(i.retail.chance_pct >= 100 ? `retail: every application gets a lot so far` : `retail chance *${i.retail.chance_pct}%* (1 in ${i.retail.one_in}, ${i.retail.applied.toLocaleString('en-IN')} applications for ${i.retail.allottable.toLocaleString('en-IN')} lots)`);
-  const seller = i.gmp_side !== 'seller' ? i.gmp_seller : null;
-  if (seller) {                                                          // the seller's side often comes from another message: then it carries its own group and time
-    const together = seller.at === i.gmp_seen && seller.grp === i.gmp_group;
-    parts.splice(together ? 1 : Math.min(2, parts.length), 0, `seller ${inr(seller.value)}${together ? '' : ` (${seller.grp || 'WhatsApp group'}, ${stamp(seller.at)})`}`);
+/** Where each figure came from and when it was last received, said once for the figures that share it:
+ *  "_Group One, 28 Dec: GMP 8:31 pm, Mini 11:35 am_". */
+function sources(i: DigestIpo): string[] {
+  const heard: Array<{ what: string; grp: string; at: number }> = [];
+  if (i.gmp_now !== null && i.gmp_seen) heard.push({ what: 'GMP', grp: i.gmp_group || 'WhatsApp group', at: i.gmp_seen });
+  for (const [k, name] of RATES) {
+    const { fix, s2 } = i.app_rates?.[k] ?? { fix: null, s2: null };
+    const both = fix && s2 && (fix.grp !== s2.grp || clock(fix.at) + dateOf(fix.at) !== clock(s2.at) + dateOf(s2.at));
+    if (fix) heard.push({ what: both ? `${name} fixed` : name, grp: fix.grp || 'WhatsApp group', at: fix.at });
+    if (s2 && (both || !fix)) heard.push({ what: both ? `${name} subject to` : name, grp: s2.grp || 'WhatsApp group', at: s2.at });
   }
-  return [`• *${short(i.name)}*${tag}, ${when}`, parts.join(' · '), ...appRates(i)].join('\n  ');
+  const days = new Map<string, Map<string, string[]>>();
+  for (const h of heard) {
+    const where = `${h.grp}, ${dateOf(h.at)}`, times = days.get(where) ?? days.set(where, new Map()).get(where)!;
+    times.set(clock(h.at), [...(times.get(clock(h.at)) ?? []), h.what]);
+  }
+  const one = days.size === 1 && [...days.values()][0].size === 1;
+  return [...days].map(([where, times]) => `_${where}${one ? `, ${[...times.keys()][0]}` : `: ${[...times].map(([t, w]) => `${w.join(' and ')} ${t}`).join(', ')}`}_`);
 }
 
+function fresh(i: DigestIpo, at: number): DigestIpo {
+  if (!i.app_rates) return i;
+  const ok = (r: AppRate | null) => (r && at - r.at <= RATE_KEEP_S ? r : null);
+  const { mini, bhni } = i.app_rates;
+  return { ...i, app_rates: { mini: { fix: ok(mini.fix), s2: ok(mini.s2) }, bhni: { fix: ok(bhni.fix), s2: ok(bhni.s2) } } };
+}
+
+function gmpText(i: DigestIpo, at: number): string | null {
+  if (i.gmp_now === null) return null;
+  if (i.gmp_side === 'seller') return `🔴 GMP *${inr(i.gmp_now)} [SELLER]* · no buyer yet`;
+  // GMP comes from WhatsApp groups, so a figure can be days old: say so instead of calling it unchanged
+  const stale = i.gmp_seen && at - i.gmp_seen > 86_400;
+  const move = stale ? ' · no new quote in 24 hours' : i.gmp_then === null ? ' · first quote' : !i.change ? ' · no change' : ` ${i.change > 0 ? '▲' : '▼'} from ${inr(i.gmp_then)}`;
+  return `GMP *${inr(i.gmp_now)}*${move}${i.profit_per_lot ? ` · ${inr(i.profit_per_lot)} a lot` : ''}`;
+}
+
+function entry(i: DigestIpo, showSegment: boolean, at: number, when: string | null): string {
+  const r = i.retail;
+  return [
+    `*${short(i.name)}*${showSegment ? ` (${seg(i.segment)})` : ''}${when ? ` · ${when}` : ''}`,
+    gmpText(i, at),
+    r ? (r.chance_pct >= 100 ? 'Retail: everyone gets a lot so far' : `Retail odds: *1 in ${r.one_in}*`) : null,
+    ...appRates(i),
+    ...sources(i),
+  ].filter(Boolean).join('\n');
+}
+
+/** Open, opening soon and listing soon, each IPO a short block of its own. A date they all share goes in the section's title. */
 export function formatDigest(d: Digest, segment: IpoSegment = 'all'): string | null {
   const keep = (s: string) => segment === 'all' || s === segment;
-  const ipos = d.ipos.filter(i => keep(i.segment));
   const showSeg = segment === 'all';
   const names = (list: Array<{ name: string; segment: string }>) => list.filter(x => keep(x.segment)).map(x => `${short(x.name)}${showSeg ? ` (${seg(x.segment)})` : ''}`);
-  const today = [
-    ['🔔 Opens', names(d.today.opening)], ['⏳ Closes', names(d.today.closing)],
-    ['🎯 Allotment out', names(d.today.allotment)], ['🚀 Lists', names(d.today.listing)],
-  ].filter(([, n]) => (n as string[]).length).map(([label, n]) => `${label}: ${(n as string[]).join(', ')}`);
+  const today = ([['Opens', d.today.opening], ['Closes', d.today.closing], ['Allotment', d.today.allotment], ['Lists', d.today.listing]] as const)
+    .map(([label, list]) => [label, names(list)] as const).filter(([, n]) => n.length).map(([label, n]) => `${label}: ${n.join(', ')}`);
+  const ipos = d.ipos.filter(i => keep(i.segment)).map(i => fresh(i, d.at));
   const has = (i: DigestIpo) => i.gmp_now !== null || appRates(i).length > 0;
-  const quoted = ipos.filter(has);
-  const unquoted = ipos.filter(i => !has(i));
   if (!today.length && !ipos.length) return null;
-  const head = `📈 *IPO desk, ${dayLabel(d.day)}*${segment !== 'all' ? ` (${seg(segment)} only)` : ''}\n_GMP is the buyer's price. Change over the last 24 hours, as of 12:00 am_`;
-  const blocks = [head];
-  if (today.length) blocks.push(`*Today*\n${today.join('\n')}`);
-  if (quoted.length) blocks.push(`*GMP and application rates*\n${quoted.map(i => gmpLine(i, showSeg, d.at)).join('\n')}`);
-  if (unquoted.length) blocks.push(`_No GMP yet: ${unquoted.map(i => short(i.name)).join(', ')}_`);
-  if (!quoted.length && !today.length) blocks.push('No IPOs on the desk right now.');
-  return blocks.join('\n\n');
+  const day = (iso?: string) => (!iso ? null : iso === d.day ? 'today' : dayLabel(iso));
+  const section = (title: string, verb: string, status: string, date: (i: DigestIpo) => string | undefined) => {
+    const rows = ipos.filter(i => i.status === status && has(i))
+      .sort((a, b) => (date(a) || '9').localeCompare(date(b) || '9') || (b.profit_per_lot ?? 0) - (a.profit_per_lot ?? 0));
+    if (!rows.length) return [];
+    const shared = rows.every(i => date(i) === date(rows[0])) ? day(date(rows[0])) : null;
+    return [`${title}${shared ? ` · ${verb} ${shared}` : ''}`, ...rows.map(i => entry(i, showSeg, d.at, shared || !date(i) ? null : `${verb} ${day(date(i))}`))];
+  };
+  const unquoted = ipos.filter(i => !has(i)).map(i => short(i.name));
+  return [
+    `📈 *IPO desk, ${dayLabel(d.day)}*`,
+    ...(today.length ? [`🔔 *TODAY*\n${today.join('\n')}`] : []),
+    ...section('🟢 *OPEN NOW*', 'closes', 'open', i => i.close),
+    ...section('🗓️ *OPENING SOON*', 'opens', 'upcoming', i => i.open),
+    ...section('🚀 *LISTING SOON*', 'lists', 'closed', i => i.listing),
+    ...(unquoted.length ? [`_No GMP from your groups yet: ${unquoted.join(', ')}_`] : []),
+  ].join('\n\n');
 }
 
 /** 00:00 IST of the IST day holding `now`, as epoch seconds, and that day as YYYY-MM-DD. */

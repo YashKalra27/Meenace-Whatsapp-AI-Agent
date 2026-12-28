@@ -289,19 +289,20 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
              allotment: [{ name: 'Epsilon SME Ltd', segment: 'sme', status: 'closed' }], listing: [] },
   };
   const all = formatDigest(d, 'all')!;
-  assert(/₹67 → \*₹72\* \(▲ ₹5\)/.test(all) && /₹5,616 per lot of 78/.test(all), 'The digest shows the GMP move and profit per lot', all);
-  assert(/retail chance \*17\.7%\* \(1 in 5\.6, 1,36,715 applications for 24,215 lots\)/.test(all), 'Open IPOs carry the retail odds from application-wise figures');
-  assert(/🔔 Opens: Delta Retail \(Mainboard\)/.test(all) && /🎯 Allotment out: Epsilon SME \(SME\)/.test(all) && /⏳ Closes: Alpha Foods/.test(all), "The day's opens, closes and allotments are listed");
-  assert(/Beta Tools\* \(SME\)/.test(all) && /unchanged/.test(all) && /No GMP yet: Gamma Pharma/.test(all), 'Unchanged and unquoted GMPs are said plainly');
+  assert(/GMP \*₹72\* ▲ from ₹67 · ₹5,616 a lot/.test(all), 'The digest shows the GMP move and profit per lot', all);
+  assert(/Retail odds: \*1 in 5\.6\*/.test(all), 'Open IPOs carry the retail odds from application-wise figures');
+  assert(/🔔 \*TODAY\*\nOpens: Delta Retail \(Mainboard\)\nCloses: Alpha Foods \(Mainboard\)\nAllotment: Epsilon SME \(SME\)\n\n/.test(all), "The day's opens, closes and allotments are listed", all);
+  assert(/🟢 \*OPEN NOW\* · closes today\n\n\*Alpha Foods\* \(Mainboard\)\n/.test(all) && /🗓️ \*OPENING SOON\* · opens Thu, 3 Dec\n\n\*Beta Tools\* \(SME\)\nGMP \*₹3\* · no change/.test(all) && /No GMP from your groups yet: Gamma Pharma/.test(all), 'IPOs are grouped by stage, a shared date is in the title, and unquoted ones are named once', all);
   const main = formatDigest(d, 'mainboard')!;
-  assert(/Mainboard only/.test(main) && !/Beta Tools|Epsilon/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
+  assert(!/Beta Tools|Epsilon|\(Mainboard\)/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
   const old = formatDigest({ ...d, at: 1798309800, ipos: [{ ...d.ipos[0], status: 'closed', gmp_then: 20, gmp_now: 20, change: 0, gmp_seen: 1798309800 - 5 * 86400, gmp_group: 'GMP One' }] } as any, 'all')!;
-  assert(/not heard in the last day/.test(old) && /GMP One, 22 Dec/.test(old) && !/unchanged/.test(old), 'A GMP nobody has quoted for days is shown with its group and time', old);
-  const at = 1798309800, rate = (low: number, unit: string, day: string | null) => ({ low, high: low, unit, day, at: at - 7200, grp: 'GMP One' });
-  const rates = formatDigest({ ...d, at, ipos: [{ ...d.ipos[0], gmp_then: null, gmp_now: 7, change: null, profit_per_lot: 546, gmp_side: 'seller', gmp_seen: at - 3600, gmp_group: 'GMP One', app_rates: { mini: { fix: rate(300, 'application', null), s2: null }, bhni: { fix: null, s2: rate(10, 'share', 'first') } } },
-    { ...d.ipos[2], app_rates: { mini: { fix: null, s2: null }, bhni: { fix: rate(2300, 'application', 'first'), s2: null } } }, { ...d.ipos[1], gmp_seller: { value: 5, at, grp: 'GMP One' } }] } as any, 'all')!;
-  assert(/🔴 GMP \*₹7 \[SELLER\]\*, no buyer/.test(rates) && /₹546 per lot of 78 \[SELLER\]/.test(rates) && /· seller ₹5 \(GMP One, /.test(rates), 'A seller-only GMP is marked, and a seller price from another message carries its own group and time', rates);
-  assert(/Mini fix \*₹300\* \(GMP One, /.test(rates) && /BHNI subject to \*₹10\* a share, first day \(GMP One, /.test(rates) && /Gamma Pharma[\s\S]*GMP not quoted yet[\s\S]*BHNI fix \*₹2,300\*/.test(rates), 'Mini and BHNI rates are in the digest with their group and time');
+  assert(/no new quote in 24 hours/.test(old) && /_GMP One, 22 Dec, /.test(old) && !/no change/.test(old), 'A GMP nobody has quoted for days is shown with its group and time', old);
+  const at = 1798309800, rate = (low: number, unit: string, day: string | null, ago = 7200, grp = 'GMP One') => ({ low, high: low, unit, day, at: at - ago, grp });
+  const rates = formatDigest({ ...d, at, ipos: [{ ...d.ipos[0], gmp_then: null, gmp_now: 7, change: null, profit_per_lot: 546, gmp_side: 'seller', gmp_seen: at - 3600, gmp_group: 'GMP One', app_rates: { mini: { fix: rate(300, 'application', null), s2: null }, bhni: { fix: rate(2300, 'application', null, 100000, 'GMP Two'), s2: rate(10, 'share', 'first') } } },
+    { ...d.ipos[2], close: '2026-12-09', open: '2026-12-05', app_rates: { mini: { fix: null, s2: null }, bhni: { fix: rate(2300, 'application', 'first'), s2: rate(4, 'share', null, 200000) } } }, { ...d.ipos[1], gmp_then: 0, gmp_now: 0, change: 0, profit_per_lot: 0, gmp_seen: at - 60, gmp_group: 'GMP One' }] } as any, 'all')!;
+  assert(/🔴 GMP \*₹7 \[SELLER\]\* · no buyer yet\n/.test(rates) && !/₹546/.test(rates), 'A seller-only GMP is marked, with no profit counted on it', rates);
+  assert(/Mini: \*₹300\* fixed\nBHNI: \*₹2,300\* fixed · \*₹10\* a share subject to \(first day\)\n_GMP One, 26 Dec: GMP [^,]+, Mini and BHNI subject to [^,_]+_\n_GMP Two, 25 Dec: BHNI fixed [^,_]+_/.test(rates), 'Every rate names its group and time, said once where they share it', rates);
+  assert(/\*Gamma Pharma\* \(Mainboard\) · opens Sat, 5 Dec\nBHNI: \*₹2,300\* fixed \(first day\)\n_GMP One, 26 Dec, [^_]+_/.test(rates) && /GMP \*₹0\* · no change\n/.test(rates), 'An IPO with only application rates is shown, without a rate over 2 days old; a zero GMP has no profit line', rates);
   assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
   const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
   assert(m.day === '2026-12-01' && m.hour === 0 && m.at === Date.UTC(2026, 10, 30, 18, 30) / 1000, 'The digest day and 00:00 IST are computed in IST');
