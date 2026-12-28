@@ -36,7 +36,7 @@ const SCHEMA = {
                 low: nullable('number', 'The GMP figure as written, without converting it (a price in the letter code: its digits). For a range or buyer/seller quote, the buyer\'s, which is the lower one. 0 for nil, flat, par or no premium. Negative for a discount. null when the message gives only application rates.'),
                 high: nullable('number', 'The seller\'s, or upper, figure of a quote; otherwise the same as low.'),
                 basis: { type: 'string', enum: ['rupees', 'percent', 'price'], description: 'rupees: premium per share. percent: premium as a % of the issue price. price: the full grey or expected listing price per share, issue price included.' },
-                side: { type: ['string', 'null'], enum: ['buyer', 'seller', null], description: 'buyer or seller when the GMP is only one side of the market ("256 seller", "8 b", "buying 13"); null for a two-sided quote or a plain figure.' },
+                side: { type: ['string', 'null'], enum: ['buyer', 'seller', null], description: 'buyer or seller when the GMP is only one side of the market ("256 seller", "8 b", "buying 13"). seller only when a word in the message says so, never because of an arrow; null for a two-sided quote or a plain figure.' },
                 rates: {
                   type: 'array',
                   description: 'Application rates the message states for this IPO, one entry each. Empty when it states none.',
@@ -79,11 +79,11 @@ What to record
 - "price 106, listing 138" or "unlisted price 138" is basis price with 138. "expected gain 30%" is basis percent with 30. When a message gives both rupees and percent, record the rupees.
 - A name with one or two bare figures ("ANJ 256", "Carls 92-96", "3  5", "250/260 (500)", "8.00 -10") is the GMP: the first figure is what buyers pay, the second what sellers ask. P or Prem marks it too. A dash or a dot between two figures separates them, also with a space after it ("7. 9" is 7 and 9, "128. /132" is 128 and 132); it is not a minus sign.
 - "(500)", "@1000", "2000 buying" beside a rate are share quantities. "buyer", "buy", "b" or "seller", "selling", "offer" beside one figure is the GMP on that side only: set side, and never add the other side yourself.
-- Letter code: some prices are written in letters, one letter per digit. Q=1, R=2, S=3, T=4, U=5, V=6, W=7, X=8, Y=9, Z=0; a dot is the decimal point. "Z.TU" is 0.45, "RU" is 25, "QZ.U" is 10.5, "RT/RV" is 24/26. A single letter counts too: "🔌 U ⬇️" is 5. Give the digits in low and high, and copy the letters into quote as they stand. "SD / Z.TU / BUY" is Sagar Defence, 0.45, buyer. A word with any other letter in it is not a price. "ST" on its own is always "subject to".
+- Letter code: some prices are written in letters, one letter per digit. Q=1, R=2, S=3, T=4, U=5, V=6, W=7, X=8, Y=9, Z=0; a dot is the decimal point. "Z.TU" is 0.45, "RU" is 25, "QZ.U" is 10.5, "RT/RV" is 24/26. A single letter counts too: "🔌 U ⬇️" is a plain 5, side null. Give the digits in low and high, and copy the letters into quote as they stand. "SD / Z.TU / BUY" is Sagar Defence, 0.45, buyer. A word with any other letter in it is not a price. "ST" on its own is always "subject to".
 - An emoji with one or two bare figures ("💎 256 261", "🍔 3  5") is a GMP like any other: the emoji is the name.
 - One message may list several IPOs, one per line, each by an emoji or two letters. Give every line its own reading, and match each emoji to the list by the company's business: a plug is a cable company, a helicopter or a shield a defence company, a person at a computer a technology company, a flask chemicals, a burger or lunch box food.
 - "*" between two figures also separates buyer and seller: "7 * 9" is 7 and 9, "-.25*1" is -0.25 and 1, "AT PAR * 1" is 0 and 1.
-- Arrows and flames only show the direction ("113 selling ⬇️" is a GMP of 113 on the seller's side).
+- Arrows and flames only say that the price has moved up or down; they never tell whose price it is. "Trans 8 ⬇️" is a plain 8 (it has fallen to 8), side null. "113 selling ⬇️" is the seller's because of the word selling.
 
 Application rates (rates), never the GMP
 - subject: "S2", "SUB2", "SUBTO", "SUB TO", "ST", "Subject to". A payment only if the application is allotted. In mainboard IPOs it is normally rupees per share, a little below the GMP (unit share); thousands of rupees are per application, and "36000/Lot" or "85000 rs st per lot" (common for SME IPOs) is per lot. "SUB2 .27" is 27, never 0.27: the dot only separates.
