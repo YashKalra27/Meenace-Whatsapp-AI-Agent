@@ -33,8 +33,8 @@ const SCHEMA = {
               properties: {
                 name: { type: 'string', description: 'The IPO as the message calls it.' },
                 ipo_id: nullable('integer', 'The id from the list, or null when it is not on the list or could be more than one.'),
-                low: nullable('number', 'The GMP figure exactly as written, without converting it. For a range or buyer/seller quote, the lower one. 0 for nil, flat, par or no premium. Negative for a discount. null when the message gives only application rates.'),
-                high: nullable('number', 'The upper figure of a range or buyer/seller quote; otherwise the same as low.'),
+                low: nullable('number', 'The GMP figure as written, without converting it (a price in the letter code: its digits). For a range or buyer/seller quote, the buyer\'s, which is the lower one. 0 for nil, flat, par or no premium. Negative for a discount. null when the message gives only application rates.'),
+                high: nullable('number', 'The seller\'s, or upper, figure of a quote; otherwise the same as low.'),
                 basis: { type: 'string', enum: ['rupees', 'percent', 'price'], description: 'rupees: premium per share. percent: premium as a % of the issue price. price: the full grey or expected listing price per share, issue price included.' },
                 side: { type: ['string', 'null'], enum: ['buyer', 'seller', null], description: 'buyer or seller when the GMP is only one side of the market ("256 seller", "8 b", "buying 13"); null for a two-sided quote or a plain figure.' },
                 rates: {
@@ -77,13 +77,17 @@ What to record
 - Ranges and buyer/seller quotes ("45/47", "45-47", "buyer 45 seller 47"): low 45, high 47.
 - The groups may avoid the word GMP: premium, prem, rate, grey, gray, unlisted, "+45", "45 upar", "fire", "expected gain", "est. listing". Decide by meaning.
 - "price 106, listing 138" or "unlisted price 138" is basis price with 138. "expected gain 30%" is basis percent with 30. When a message gives both rupees and percent, record the rupees.
-- A name with one or two bare figures ("ANJ 256", "Carls 92-96", "3  5", "250/260 (500)", "8.00 -10") is the GMP: the first figure is what buyers pay, the second what sellers ask. P or Prem marks it too. A dash or a dot between two figures separates them; it is not a minus sign.
-- "(500)", "@1000", "2000 buying" beside a rate are share quantities. "buyer", "buy", "b" or "seller", "selling" beside one figure is the GMP on that side only.
-- Arrows and flames only show the direction.
+- A name with one or two bare figures ("ANJ 256", "Carls 92-96", "3  5", "250/260 (500)", "8.00 -10") is the GMP: the first figure is what buyers pay, the second what sellers ask. P or Prem marks it too. A dash or a dot between two figures separates them, also with a space after it ("7. 9" is 7 and 9, "128. /132" is 128 and 132); it is not a minus sign.
+- "(500)", "@1000", "2000 buying" beside a rate are share quantities. "buyer", "buy", "b" or "seller", "selling", "offer" beside one figure is the GMP on that side only: set side, and never add the other side yourself.
+- Letter code: some prices are written in letters, one letter per digit. Q=1, R=2, S=3, T=4, U=5, V=6, W=7, X=8, Y=9, Z=0; a dot is the decimal point. "Z.TU" is 0.45, "RU" is 25, "QZ.U" is 10.5, "RT/RV" is 24/26. Give the digits in low and high, and copy the letters into quote as they stand. "SD / Z.TU / BUY" is Sagar Defence, 0.45, buyer. A word with any other letter in it is not a price. "ST" on its own is always "subject to".
+- An emoji with one or two bare figures ("💎 256 261", "🍔 3  5") is a GMP like any other: the emoji is the name.
+- Arrows and flames only show the direction ("113 selling ⬇️" is a GMP of 113 on the seller's side).
 
 Application rates (rates), never the GMP
-- subject: "S2", "SUB2", "SUBTO", "SUB TO", "ST", "Subject to". A payment only if the application is allotted. In mainboard IPOs it is normally rupees per share, a little below the GMP (unit share); thousands of rupees are per application, and "36000/Lot" is per lot.
-- bhni: "BHNI", "BH", "Big", "Big HNI", "10+", "10 lac". shni: "SHNI", "2+", "small HNI". retail: "Mini", "M", "Retail", "Small", "Small fix". These are fixed rupees for one application, hundreds for retail, thousands for bhni (unit application). "Fix" means such a fixed rate.
+- subject: "S2", "SUB2", "SUBTO", "SUB TO", "ST", "Subject to". A payment only if the application is allotted. In mainboard IPOs it is normally rupees per share, a little below the GMP (unit share); thousands of rupees are per application, and "36000/Lot" or "85000 rs st per lot" (common for SME IPOs) is per lot. "SUB2 .27" is 27, never 0.27: the dot only separates.
+- bhni: "BHNI", "BH", "Big", "Big HNI", "10+", "10 lac". shni: "SHNI", "2+", "small HNI". retail: "Mini", "M", "Retail", "Small fix". These are fixed rupees for one application (unit application).
+- "SMALL SUB TO 4000" is a subject rate for small-HNI applications: kind subject, who shni, 4000 per application.
+- "Fix" means the fixed rate of one application, retail or bhni; it does not say which. Go by the label, which may stand anywhere in the message, also on its last line ("Fix 2600 ... Big Hni" is bhni), then by the messages around it, then by size: a retail rate is always well under the GMP times one lot (last_gmp x lot_size), so a fixed rate above that is bhni.
 - "FDB", "FDAY", "F DAY", "first day bidding" is day first; "second day", "2nd day" is day second. When a message gives a second rate for the second day, that is a separate entry.
 - "ONLY BHNI", "2-" (under 2 lakh, so retail), "any app" say which applications a subject rate is for (who).
 - A message with only a rate, right after one that names the IPO, carries on from it: "2nd day 8.5" after "Transline, St BHNI 11, FDB" is Transline, subject 8.5, bhni, second day.
@@ -95,16 +99,17 @@ What not to record
 - Issue price, price band, lot size, subscription times, amounts per lot or per application, profit per lot, share counts, dates, times, phone numbers.
 - Someone asking for the GMP, guessing or joking, wishing for a rate, or giving yesterday's or an old figure as history.
 - Rates of anything that is not an IPO, unlisted shares, and option quotes on the premium ("10 CE 3 * 6").
-- Listing prices, listing gains, average shares allotted, subscription figures, approval deadlines, demand counts ("82 pending", "only 100 applications").
+- Listing prices, listing gains, basis of allotment ("Avg. 14.75 SHARE" is shares, never a rate), subscription figures, approval deadlines, demand counts ("82 pending", "only 100 applications").
 
 Which IPO
 - Match each name to the list by meaning: short names, initials, misspellings and Hindi spellings are normal. Use the price band, dates and board when the message gives them.
-- The groups use one letter or an emoji for the IPO of the moment ("C" and a beer mug for Carlsberg, a flask for a chemicals company, a burger for a food company, "AN" for Anjali), and send bare figures ("104 seller", "259") after naming it. Work it out from the earlier messages and from last_gmp, which a bare figure must be close to. If it isn't clear, sure is low.
+- The groups use one letter or an emoji for the IPO of the moment ("C" and a beer mug for Carlsberg, a flask for a chemicals company, a burger for a food company, "AN" or a gem for Anjali), and send bare figures ("104 seller", "259") after naming it. Work it out from the earlier messages and from last_gmp, which a bare figure must be close to. If it isn't clear, sure is low.
 - If two IPOs on the list fit equally well, or none fits, ipo_id is null. Never force a match.
 - "earlier" messages are only there to explain the new ones, for example when the name came in one message and the figure in the next. Record figures only from the new messages; the quote must come from the new message itself.
 
-A lone figure far from the IPO's last_gmp may be an application rate with its label left out, or a slip: sure is low.
-Never guess at a code you can't read; leave it out and say so in the summary.
+A lone figure that is far too high to be the GMP (well above last_gmp, or above the issue price) is the retail (Mini) rate with its label left out: record it in rates as kind retail, unit application, with low and high null. "Anjali 350" with last_gmp 250 is Mini 350. One that is far too low is a slip or another IPO: sure is low.
+"TODAY" and "TOMORROW" beside a bidding rate are bidding days: on the day the IPO opens, today is day first and tomorrow is day second; on the second day, today is day second and tomorrow is day last.
+Ignore "10/2 45000" and anything else you can't make sense of, and say so in the summary.
 
 sure: high when the IPO and the figure are both plain; medium when you had to work it out; low when you are guessing.
 

@@ -119,7 +119,7 @@ async function watchBids(phone: string, ipo: string, ids: Set<number>, until: nu
 
 const GMP_STATE: Record<string, string> = {
   saved: 'saved', same: 'saved (unchanged)', held: 'held: he must say if it is right', refused: 'not saved', unknown: 'not saved: no such IPO waiting to list on the desk',
-  other: 'application rates saved; no GMP in it', rejected: 'thrown away', replaced: 'confirmed by a later message'
+  other: 'application rates saved (Mini, BHNI, subject to); no GMP in it', rejected: 'thrown away', replaced: 'confirmed by a later message'
 };
 const RATE: Record<string, string> = { subject: 'Subject to allotment (S2)', bhni: 'BHNI application', shni: 'SHNI application', retail: 'Retail (mini) application' };
 const WHO: Record<string, string> = { bhni: 'BHNI', shni: 'SHNI', retail: 'retail', any: 'any application' };
@@ -181,11 +181,12 @@ export function briefIpo(r: any) {
     gmp: r.gmp,
     gmp_pct: r.gmp_pct,
     gmp_as_of_day: r.gmp_at,
-    gmp_side: r.gmp_side ? `${r.gmp_side} only` : undefined,
+    gmp_is: r.gmp_side === 'seller' ? `SELLER ONLY, nobody is buying: write it as "🔴 ${rupee(r.gmp)} [SELLER]"` : r.gmp_source === 'whatsapp' ? "the buyer's price, which is what he can sell at" : undefined,
+    gmp_seller_side: r.gmp_side !== 'seller' && r.gmp_seller ? `${rupee(r.gmp_seller.value)}, ${r.gmp_seller.grp || 'group not named'}, last received ${istStamp(r.gmp_seller.at)}` : undefined,
     gmp_last_received: r.gmp_seen ? istStamp(r.gmp_seen) : undefined,
     gmp_from: r.gmp_source === 'whatsapp' ? `WhatsApp group: ${r.gmp_group || 'name not given'}` : r.gmp_source === 'list' ? 'IPO Premium, latest reading' : r.gmp_source ? 'IPO Premium, earlier reading' : undefined,
     application_rates: r.rates?.length ? r.rates.map((x: any) => ({ rate: rateText(x), from: `WhatsApp group: ${x.grp || 'name not given'}`, last_received: istStamp(x.at) })) : undefined,
-    expected_profit_per_lot: perLot,
+    expected_profit_per_lot: perLot === null ? null : r.gmp_side === 'seller' ? `🔴 ${rupee(perLot)} [SELLER], at the seller's price: no buyer yet` : perLot,
     subscription_times: r.subscription,
     retail_subscription_times: r.sub_individual,
     allotment_day: r.allotment_day,

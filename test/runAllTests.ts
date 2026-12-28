@@ -153,10 +153,10 @@ const fakeKalvion = http.createServer((req, res) => {
     if (u.startsWith('/api/ipo/ipos/11')) return json(200, { detail: { subscription: [{ category: 'QIB', offered: 4582939, applied: 682276280, times: 148.87 }] }, gmp_history: [], sub_history: [] });
     if (u.startsWith('/api/ipo/sauda')) {
       const id = Number(u.split('/')[4]);
-      if (req.method === 'GET') return json(200, { deals: sauda, totals: { expected: 0, received: 0, pending: 0, open: sauda.length } });
+      if (req.method === 'GET') return json(200, { deals: sauda, brokers: [{ broker: 'Ajay', to_settle: -4200, estimate: 1500, open: 2, waiting: 1, unpriced: 0 }, { broker: 'Sanjeev', to_settle: 0, estimate: 0, open: 0, waiting: 0, unpriced: 0 }], totals: { to_collect: 0, to_give: 4200, open: sauda.length, waiting: 1, settled: 0 } });
       if (req.method === 'DELETE') { sauda = sauda.filter(d => d.id !== id); return json(200, { ok: true }); }
       const b = JSON.parse(body);
-      const d = { ...b, id: id || sauda.length + 1, value: { expected: b.kind === 'shares' ? b.shares * b.rate : b.applications * b.rate, received: b.received ?? null, pending: 0, vs_listing: null } };
+      const d = { ...b, id: id || sauda.length + 1, value: { premium: b.kind === 'shares' ? b.shares * b.rate : b.applications * b.rate, net: null, estimate: b.kind === 'shares' ? -500 : null, estimate_gmp: 2, pending: null, needs: ['the listing price'] } };
       sauda = id ? sauda.map(x => (x.id === id ? d : x)) : [...sauda, d];
       return json(200, d);
     }
@@ -296,6 +296,11 @@ console.log('\n📋 Suite 5b3: Daily IPO Digest');
   assert(/Mainboard only/.test(main) && !/Beta Tools|Epsilon/.test(main) && /Alpha Foods/.test(main), 'A mainboard-only person sees mainboard IPOs only', main);
   const old = formatDigest({ ...d, at: 1798309800, ipos: [{ ...d.ipos[0], status: 'closed', gmp_then: 20, gmp_now: 20, change: 0, gmp_seen: 1798309800 - 5 * 86400, gmp_group: 'GMP One' }] } as any, 'all')!;
   assert(/not heard in the last day/.test(old) && /GMP One, 22 Dec/.test(old) && !/unchanged/.test(old), 'A GMP nobody has quoted for days is shown with its group and time', old);
+  const at = 1798309800, rate = (low: number, unit: string, day: string | null) => ({ low, high: low, unit, day, at: at - 7200, grp: 'GMP One' });
+  const rates = formatDigest({ ...d, at, ipos: [{ ...d.ipos[0], gmp_then: null, gmp_now: 7, change: null, profit_per_lot: 546, gmp_side: 'seller', gmp_seen: at - 3600, gmp_group: 'GMP One', app_rates: { mini: { fix: rate(300, 'application', null), s2: null }, bhni: { fix: null, s2: rate(10, 'share', 'first') } } },
+    { ...d.ipos[2], app_rates: { mini: { fix: null, s2: null }, bhni: { fix: rate(2300, 'application', 'first'), s2: null } } }, { ...d.ipos[1], gmp_seller: { value: 5, at, grp: 'GMP One' } }] } as any, 'all')!;
+  assert(/🔴 GMP \*₹7 \[SELLER\]\*, no buyer/.test(rates) && /₹546 per lot of 78 \[SELLER\]/.test(rates) && /· seller ₹5 ·/.test(rates), 'A seller-only GMP is marked, and a seller price stands beside the buyer price', rates);
+  assert(/Mini fix \*₹300\* \(GMP One, /.test(rates) && /BHNI subject to \*₹10\* a share, first day \(GMP One, /.test(rates) && /Gamma Pharma[\s\S]*GMP not quoted yet[\s\S]*BHNI fix \*₹2,300\*/.test(rates), 'Mini and BHNI rates are in the digest with their group and time');
   assert(formatDigest({ day: '2026-12-01', at: 0, ipos: [], today: { opening: [], closing: [], allotment: [], listing: [] } } as any) === null, 'Nothing on the desk sends nothing');
   const m = istMidnight(Date.UTC(2026, 10, 30, 18, 45));          // 00:15 IST on 1 Dec
   assert(m.day === '2026-12-01' && m.hour === 0 && m.at === Date.UTC(2026, 10, 30, 18, 30) / 1000, 'The digest day and 00:00 IST are computed in IST');
@@ -368,14 +373,25 @@ console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
   const det: any = await executeTool('kalvion_ipo_detail', { ipo: 'Airpro' });
   assert(det?.subscription_by_category?.[0]?.bid_for_crore === Math.round(682276280 * 99 / 1e5) / 100, 'QIB bids are given in ₹ crore', JSON.stringify(det?.subscription_by_category));
 
-  const fibe: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7 });
-  assert(fibe?.saved?.type === 'Shares sold' && fibe.saved.expected === 7310 && sauda[0].kind === 'shares' && sauda[0].ipo_name === 'Fibe', '"4300 shares sold @1.7 FIBE" goes into the Sauda ledger, no buy price asked', JSON.stringify(fibe));
-  const again: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7 });
+  assert(/Sanjeev or Ajay/.test(((await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7 })) as any)?.error || '') && sauda.length === 0, 'A deal without its broker asks only for the broker');
+  const fibe: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7, broker: 'Ajay' });
+  assert(fibe?.saved?.type === 'Shares sold' && fibe.saved.broker === 'Ajay' && /give ₹500 to Ajay \(GMP ₹2\)/.test(fibe.saved.estimate_if_it_lists_at_todays_gmp) && sauda[0].kind === 'shares' && sauda[0].ipo_name === 'Fibe', '"4300 shares sold @1.7 FIBE" goes into the Sauda ledger, no buy price asked', JSON.stringify(fibe));
+  const again: any = await executeTool('sauda_save', { ipo: 'Fibe', shares: 4300, rate: 1.7, broker: 'Ajay' });
   assert(again?.already_recorded?.id === 1 && sauda.length === 1, 'Sending the same deal again does not add it twice');
-  const settled: any = await executeTool('sauda_save', { id: 1, status: 'settled', received: 7310 });
+  const settled: any = await executeTool('sauda_save', { id: 1, status: 'settled', settled_amount: 7310 });
   assert(settled?.saved?.status === 'settled' && sauda[0].shares === 4300 && sauda[0].received === 7310, 'Settling a deal keeps its other fields', JSON.stringify(sauda[0]));
   assert(/shares were sold/.test(((await executeTool('sauda_save', { ipo: 'Fibe', kind: 'shares', rate: 1.7 })) as any)?.error || ''), 'Shares without a number asks only for the number');
   assert(/rate per application/.test(((await executeTool('sauda_save', { ipo: 'Airpro', kind: 'kostak', applications: 2 })) as any)?.error || ''), 'A kostak without a rate asks only for the rate');
+  const st: any = await executeTool('sauda_save', { ipo: 'Airpro', kind: 'subject_to_sauda', unit: 'share', category: 'bHNI', applications: 2, rate: 10, broker: 'Sanjeev' });
+  assert(st?.saved?.rate === '₹10 per share' && sauda[1].unit === 'share' && sauda[1].category === 'bHNI' && sauda[1].ipo_id === 11, 'A subject-to deal keeps what its rate is per', JSON.stringify(st));
+  await executeTool('sauda_save', { id: st.saved.id, allotted_apps: 1, rejected_apps: 1 });
+  assert(sauda[1].allotted_apps === 1 && sauda[1].rejected_apps === 1 && sauda[1].rate === 10, 'The allotment is added to the deal later');
+  const ajay: any = await executeTool('sauda_list', { broker: 'Ajay' });
+  assert(ajay.deals.length === 1 && ajay.brokers.length === 1 && ajay.brokers[0].to_settle_now === 'give ₹4,200 to Ajay' && /collect ₹1,500 from Ajay at today/.test(ajay.brokers[0].estimate_for_deals_still_waiting), "One broker's balance: what to give or collect", JSON.stringify(ajay));
+  const { view } = await import('../src/tools/sauda.js');
+  const v: any = view({ id: 9, ipo_name: 'Transline', kind: 'kostak', rate: 300, applications: 10, allotted_apps: 2, rejected_apps: 1, counterparty: 'Ajay', status: 'open', value: { net: 1852, pending: 1852, premium: 3000, shares: 114.8, penalty_shares: 2.8, gain_per_share: 10, listing_price: 275, issue_price: 265, needs: [] } });
+  assert(v.result === 'collect ₹1,852 from Ajay' && /114\.8 shares \(2\.8 of them rejection penalty\) x ₹10/.test(v.how_worked_out), 'A settled figure shows how it was worked out', JSON.stringify(v));
+  await executeTool('sauda_delete', { id: st.saved.id });
   const gone: any = await executeTool('sauda_delete', { id: 1 });
   assert(gone?.removed?.id === 1 && sauda.length === 0, 'A deal can be removed');
   const member = { phone: '919800000077', name: 'Asha', role: 'member' as const };
