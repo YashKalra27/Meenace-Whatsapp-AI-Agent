@@ -6,7 +6,7 @@ import { findIpo } from './desk.js';
 // @1.7, FIBE, add this to the Sauda tab" was sent three times and Meenace took it for the EQUITY sheet each time.
 // Since 28 Dec 2026 Kalvion settles each deal against the listing price, per broker (backend/kalvion/ipo/sauda.py).
 const KIND: Record<string, string> = { kostak: 'Fixed rate per application', subject_to_sauda: 'Subject to allotment', shares: 'Shares sold' };
-const FIELDS = ['ipo_id', 'ipo_name', 'kind', 'unit', 'shares', 'counterparty', 'applications', 'allotted_apps', 'allotted_shares', 'rejected_apps', 'on_rejection', 'penalty_shares', 'listing_price',
+const FIELDS = ['ipo_id', 'ipo_name', 'kind', 'unit', 'shares', 'counterparty', 'applications', 'allotted_apps', 'allotted_shares', 'rejected_apps', 'on_rejection', 'penalty_shares', 'listing_price', 'accounts',
   'category', 'rate', 'deal_date', 'status', 'received', 'notes'] as const;
 const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const inr = (v: number) => `₹${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -17,7 +17,9 @@ export const view = (d: any) => {
   const v = d.value || {}, per = d.kind === 'shares' || d.unit === 'share' ? 'share' : d.unit === 'lot' ? 'lot' : 'application', who = d.counterparty || 'the broker';
   return {
     id: d.id, ipo: d.ipo_name, broker: d.counterparty || 'not named: ask him', type: KIND[d.kind] || d.kind, category: d.kind === 'shares' ? undefined : d.category || undefined,
-    quantity: d.kind === 'shares' ? `${d.shares} shares` : `${d.applications} application${d.applications === 1 ? '' : 's'}${d.allotted_apps != null ? `, ${d.allotted_apps} allotted` : ''}${d.rejected_apps ? `, ${d.rejected_apps} rejected` : ''}`,
+    quantity: d.kind === 'shares' ? `${d.shares} shares` : `${d.applications} application${d.applications === 1 ? '' : 's'}${(v.allotted_apps ?? d.allotted_apps) != null ? `, ${v.allotted_apps ?? d.allotted_apps} allotted` : ''}${d.rejected_apps ? `, ${d.rejected_apps} rejected` : ''}`,
+    allotment: v.allotted_from ? `${v.allotted_shares != null ? `${v.allotted_shares} shares, ` : ''}${v.allotted_from === 'IPO Premium' ? 'read from IPO Premium' : v.allotted_from}${v.allotted_names?.length ? ` (${v.allotted_names.join(', ')})` : ''}` : undefined,
+    ask_him: v.choose_accounts ? 'which family accounts were sold in this deal; save them with accounts' : undefined,
     rate: `₹${d.rate} per ${per}`, date: d.deal_date, listing_day: d.listing_day || undefined, status: d.status,
     result: direction(v.net, who),
     estimate_if_it_lists_at_todays_gmp: v.estimate === null || v.estimate === undefined ? undefined : `${direction(v.estimate, who)} (GMP ₹${v.estimate_gmp})`,
@@ -53,7 +55,7 @@ export const saudaTools: AgentTool[] = [
     declaration: {
       name: 'sauda_save',
       description:
-        'Add a grey-market deal to the Sauda ledger, or change one (pass id). "4300 shares of Fibe sold to Ajay @1.7" = kind shares, shares 4300, rate 1.7, broker Ajay. "3 mini of X at 300" or "fix 300" = kind kostak, applications 3, rate 300, category Retail. "2 BHNI X st 10" = kind subject_to_sauda, unit share, rate 10, category bHNI. A deal has no buy price: never ask for one. Needed: the IPO, the quantity, the rate and the broker (Sanjeev or Ajay); save as soon as those are known (today unless a date is given) and don\'t ask for the rest. After allotment: id with allotted_apps and rejected_apps. Money changed hands: id with settled_amount, and status settled when nothing is left.',
+        'Add a grey-market deal to the Sauda ledger, or change one (pass id). "4300 shares of Fibe sold to Ajay @1.7" = kind shares, shares 4300, rate 1.7, broker Ajay. "3 mini of X at 300" or "fix 300" = kind kostak, applications 3, rate 300, category Retail. "2 BHNI X st 10" = kind subject_to_sauda, unit share, rate 10, category bHNI. A deal has no buy price: never ask for one. Needed: the IPO, the quantity, the rate and the broker (Sanjeev or Ajay); save as soon as those are known (today unless a date is given) and don\'t ask for the rest. Allotments are read from IPO Premium by themselves: give allotted_apps only when he states it, and rejected_apps only when he says an application was rejected. Money changed hands: id with settled_amount, and status settled when nothing is left.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
@@ -65,7 +67,8 @@ export const saudaTools: AgentTool[] = [
           rate: { type: 'number', description: 'Rupees, per share, application or lot.' },
           unit: { type: 'string', enum: ['share', 'application', 'lot'], description: 'Only for subject_to_sauda: what the rate is per. A few rupees is per share; thousands per application, or per lot if he says so.' },
           category: { type: 'string', enum: ['Retail', 'sHNI', 'bHNI'], description: 'The size of application. Mini is Retail.' },
-          allotted_apps: { type: 'number', description: 'How many of the applications got an allotment. 0 for none.' },
+          accounts: { type: 'array', items: { type: 'string' }, description: 'Family account names sold in this deal, only when he names them (some of the applications, or split between brokers). As many as applications.' },
+          allotted_apps: { type: 'number', description: 'Only if he states it: how many of the applications got an allotment. Otherwise Kalvion reads it from IPO Premium.' },
           allotted_shares: { type: 'number', description: 'Total shares allotted, only if he gives a number.' },
           rejected_apps: { type: 'number', description: 'How many were rejected (a technical rejection, not a missed allotment).' },
           on_rejection: { type: 'string', enum: ['average', 'none'], description: 'none only when the deal says no average share or "no maal no vyaj" on rejection.' },
@@ -86,6 +89,14 @@ export const saudaTools: AgentTool[] = [
       const body: any = old
         ? { ...Object.fromEntries(FIELDS.map(f => [f, old[f] ?? null])), ...given }
         : { kind: args.shares ? 'shares' : 'kostak', applications: 1, category: 'Retail', deal_date: istToday(), status: 'open', ...given };
+      if (args.accounts?.length) {
+        const fam = await kalvionRequest('GET', '/api/ipo/accounts');
+        if (!fam.ok) return fail(fam);
+        const names = fam.data.map((a: any) => a.name), hits = args.accounts.map((w: any) => fam.data.filter((a: any) => a.name.toLowerCase().includes(String(w).toLowerCase().trim())));
+        if (hits.some((h: any[]) => h.length !== 1)) return { error: 'Which accounts? Each name must match one family account.', accounts: names };
+        body.accounts = [...new Set(hits.map((h: any[]) => h[0].ext_id))];
+        if (body.accounts.length !== body.applications) return { error: `The deal has ${body.applications} applications, but ${body.accounts.length} accounts were named.`, accounts: names };
+      }
       if (args.ipo) {
         // linked to the IPO on the desk when it is known there, so the deal can be settled at the listing price
         const list = await kalvionRequest('GET', '/api/ipo/list', { timeoutMs: 60000 });

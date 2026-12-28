@@ -151,6 +151,7 @@ const fakeKalvion = http.createServer((req, res) => {
       return json(200, { jobs: bidding.jobs });
     }
     if (u.startsWith('/api/ipo/ipos/11')) return json(200, { detail: { subscription: [{ category: 'QIB', offered: 4582939, applied: 682276280, times: 148.87 }] }, gmp_history: [], sub_history: [] });
+    if (u === '/api/ipo/accounts') return json(200, [{ ext_id: 1, name: 'Yash K' }, { ext_id: 2, name: 'Asha Kalra' }, { ext_id: 3, name: 'Asha Rani' }]);
     if (u.startsWith('/api/ipo/sauda')) {
       const id = Number(u.split('/')[4]);
       if (req.method === 'GET') return json(200, { deals: sauda, brokers: [{ broker: 'Ajay', to_settle: -4200, estimate: 1500, open: 2, waiting: 1, unpriced: 0 }, { broker: 'Sanjeev', to_settle: 0, estimate: 0, open: 0, waiting: 0, unpriced: 0 }], totals: { to_collect: 0, to_give: 4200, open: sauda.length, waiting: 1, settled: 0 } });
@@ -388,7 +389,12 @@ console.log('\n📋 Suite 5c2: What the Owner\'s Chats Got Wrong (Dec 2026)');
   assert(sauda[1].allotted_apps === 1 && sauda[1].rejected_apps === 1 && sauda[1].rate === 10, 'The allotment is added to the deal later');
   const ajay: any = await executeTool('sauda_list', { broker: 'Ajay' });
   assert(ajay.deals.length === 1 && ajay.brokers.length === 1 && ajay.brokers[0].to_settle_now === 'give ₹4,200 to Ajay' && /collect ₹1,500 from Ajay at today/.test(ajay.brokers[0].estimate_for_deals_still_waiting), "One broker's balance: what to give or collect", JSON.stringify(ajay));
+  await executeTool('sauda_save', { id: st.saved.id, accounts: ['yash', 'Asha K'] });
+  assert(sauda[1].accounts?.join() === '1,2', 'The accounts sold in a deal are saved by name', JSON.stringify(sauda[1]));
+  assert(/exactly|one family account/.test(((await executeTool('sauda_save', { id: st.saved.id, accounts: ['yash', 'asha'] })) as any)?.error || '') && /2 applications, but 1/.test(((await executeTool('sauda_save', { id: st.saved.id, accounts: ['yash'] })) as any)?.error || ''), 'An unclear name, or too few accounts, saves nothing');
   const { view } = await import('../src/tools/sauda.js');
+  const auto: any = view({ id: 8, ipo_name: 'Transline', kind: 'kostak', rate: 300, applications: 7, allotted_apps: null, counterparty: 'Ajay', status: 'open', value: { allotted_apps: 1, allotted_shares: 56, allotted_from: 'IPO Premium', allotted_names: ['Yash K'], net: null, needs: ['the listing price'] } });
+  assert(/7 applications, 1 allotted/.test(auto.quantity) && auto.allotment === '56 shares, read from IPO Premium (Yash K)', 'An allotment read from IPO Premium is shown as such', JSON.stringify(auto));
   const v: any = view({ id: 9, ipo_name: 'Transline', kind: 'kostak', rate: 300, applications: 10, allotted_apps: 2, rejected_apps: 1, counterparty: 'Ajay', status: 'open', value: { net: 1852, pending: 1852, premium: 3000, shares: 114.8, penalty_shares: 2.8, gain_per_share: 10, listing_price: 275, issue_price: 265, needs: [] } });
   assert(v.result === 'collect ₹1,852 from Ajay' && /114\.8 shares \(2\.8 of them rejection penalty\) x ₹10/.test(v.how_worked_out), 'A settled figure shows how it was worked out', JSON.stringify(v));
   await executeTool('sauda_delete', { id: st.saved.id });
