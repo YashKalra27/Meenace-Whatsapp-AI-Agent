@@ -1,5 +1,4 @@
 import express, { Request, Response } from 'express';
-import cors from 'cors';
 import http from 'http';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
@@ -58,7 +57,6 @@ function alreadySeen(id: string): boolean {
   return false;
 }
 
-app.use(cors());
 app.use(express.json({
   verify: (req: any, _res, buf) => {
     req.rawBody = buf;
@@ -76,11 +74,13 @@ function requireAdmin(req: Request, res: Response, next: express.NextFunction) {
   next();
 }
 
-// Verify webhook signature if APP_SECRET is configured
+// Meta signs every webhook with the app secret. Without the secret nothing can be trusted: anyone could write as the
+// owner, so messages are refused. ALLOW_UNSIGNED_WEBHOOK=true is for trying things out on a private machine only.
+const ALLOW_UNSIGNED = process.env.ALLOW_UNSIGNED_WEBHOOK === 'true' && process.env.NODE_ENV !== 'production';
 function verifySignature(req: any): boolean {
-  if (!APP_SECRET) return true;
+  if (!APP_SECRET) return ALLOW_UNSIGNED;
   const signature = req.headers['x-hub-signature-256'];
-  if (!signature) return false;
+  if (typeof signature !== 'string') return false;
 
   const hmac = crypto.createHmac('sha256', APP_SECRET);
   const digest = `sha256=${hmac.update(req.rawBody || '').digest('hex')}`;
@@ -90,6 +90,17 @@ function verifySignature(req: any): boolean {
 // -------------------------------------------------------------
 // Official Meta WhatsApp Webhook Handlers
 // -------------------------------------------------------------
+
+// /webhook is open to the internet. What strangers send there is never kept, only counted, and noted at most once in
+// 10 minutes: otherwise a flood of it would push the real entries out of the log (500 are kept) and rewrite the file each time.
+export const refusals = { everyMs: 10 * 60 * 1000, lastAt: 0, since: 0 };
+function noteRefused(type: 'verification' | 'error', httpStatus: number, error: string) {
+  refusals.since++;
+  if (Date.now() - refusals.lastAt < refusals.everyMs) return;
+  webhookLogger.log({ direction: 'inbound', type, httpStatus, durationMs: 0, payload: { refused: refusals.since }, response: null, error });
+  refusals.lastAt = Date.now();
+  refusals.since = 0;
+}
 
 // 1. GET /webhook: Meta Hub Verification handshake
 app.get('/webhook', (req: Request, res: Response) => {
@@ -110,15 +121,7 @@ app.get('/webhook', (req: Request, res: Response) => {
     return res.status(200).send(challenge);
   }
 
-  webhookLogger.log({
-    direction: 'inbound',
-    type: 'verification',
-    httpStatus: 403,
-    durationMs: Date.now() - startTime,
-    payload: { mode },
-    response: 'Verification token mismatch',
-    error: 'hub.verify_token did not match WHATSAPP_VERIFY_TOKEN'
-  });
+  noteRefused('verification', 403, 'hub.verify_token did not match WHATSAPP_VERIFY_TOKEN');
   return res.sendStatus(403);
 });
 
@@ -126,21 +129,13 @@ app.get('/webhook', (req: Request, res: Response) => {
 app.post('/webhook', async (req: Request, res: Response) => {
   const startTime = Date.now();
 
+  if (!verifySignature(req)) {
+    noteRefused('error', 401, APP_SECRET ? 'Invalid X-Hub-Signature-256' : 'WHATSAPP_APP_SECRET is not set, so no message can be trusted');
+    return res.sendStatus(401);
+  }
+
   // Immediate 200 OK acknowledgment required by Meta
   res.status(200).send('EVENT_RECEIVED');
-
-  if (!verifySignature(req)) {
-    webhookLogger.log({
-      direction: 'inbound',
-      type: 'error',
-      httpStatus: 401,
-      durationMs: Date.now() - startTime,
-      payload: req.body,
-      response: null,
-      error: 'Invalid X-Hub-Signature-256'
-    });
-    return;
-  }
 
   const payload: MetaWebhookPayload = req.body;
   if (payload.object !== 'whatsapp_business_account') return;
@@ -487,6 +482,7 @@ if (process.env.NODE_ENV !== 'test') {
     console.log(`📈 Kalvion: ${kalvionConfigured() ? 'connected' : 'not configured'}`);
     if (!OWNER_PHONE) console.log('⚠️  OWNER_PHONE is not set: every message will be ignored');
     if (!VERIFY_TOKEN) console.log('⚠️  WHATSAPP_VERIFY_TOKEN is not set: Meta webhook verification will fail');
+    if (!APP_SECRET) console.log(ALLOW_UNSIGNED ? '⚠️  ALLOW_UNSIGNED_WEBHOOK: messages are not checked; never use this on a public address' : '⚠️  WHATSAPP_APP_SECRET is not set: every WhatsApp message will be refused');
     if (!ADMIN_TOKEN) console.log('🔒 Admin API disabled (set ADMIN_TOKEN to enable)');
     console.log(`======================================================\n`);
     startScheduler();

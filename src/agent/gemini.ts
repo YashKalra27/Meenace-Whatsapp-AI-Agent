@@ -1,3 +1,4 @@
+import { linkAllowed } from '../tools/web.js';
 import { GoogleGenAI, ApiError, Content, Part, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 import { toolsFor, executeTool, ownerContext } from '../tools/index.js';
@@ -105,6 +106,7 @@ export async function processWithAgent(params: {
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }]
   }));
+  const past = contents.length;
   const userParts: Part[] = (params.media || []).map(m => ({ inlineData: { mimeType: m.mimeType, data: m.data } }));
   if (params.incomingText) userParts.push({ text: params.incomingText });
   contents.push({ role: 'user', parts: userParts });
@@ -152,10 +154,13 @@ export async function processWithAgent(params: {
       const modelTurn = response.candidates?.[0]?.content;
       if (modelTurn) contents.push(modelTurn);
 
+      const conversation = contents.flatMap((c, i) => c.role === 'model' && i >= past ? [] : (c.parts || []).map(p => p.text || JSON.stringify(p.functionResponse?.response || ''))).join('\n');
       const responseParts = await Promise.all(response.functionCalls.map(async call => {
         const name = call.name || '';
         toolsUsed.push(name);
-        const result = await executeTool(name, call.args || {}, user);
+        const result = name === 'read_web_page' && !linkAllowed(String(call.args?.url || ''), conversation, round > 0 || Boolean(params.media?.length))
+          ? { error: 'That link is not in the conversation, so it was not opened. Ask the person to send the link.' }
+          : await executeTool(name, call.args || {}, user);
         return { functionResponse: { id: call.id, name, response: { result } } };
       }));
       contents.push({ role: 'user', parts: responseParts });

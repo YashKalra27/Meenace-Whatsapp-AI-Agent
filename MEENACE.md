@@ -58,7 +58,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `src/keepalive.ts` | One-tap "Keep updates on" button before a window closes (free); a tap or a bare "keep" renews the window and gets no reply |
 | `src/whatsapp/usage.ts` | Monthly message count against Meta's free tier: routine stops at `WA_SOFT_CAP`, everything at `WA_HARD_CAP`, all of it if Meta reports a billable message |
 | `src/tools/reminders.ts` / `src/reminders/store.ts` | Reminders per person (one-off, daily, weekdays, weekly; IST), said back as today/tomorrow, with a record of what was sent |
-| `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses) |
+| `src/tools/web.ts` | Google News RSS, Wikipedia, `read_web_page` (refuses private/loopback/Tailscale addresses at the moment of connecting; once Meenace has read anything in a request, it opens only links that are in the conversation) |
 | `src/actions/pending.ts` | `CONFIRM <code>` flow (per person, 5 minutes) for bids, orders, cancels and members |
 | `src/scheduler.ts` | Sends due reminders (to whoever set them) and new IPO events (per person's alert settings) |
 | `src/ipoDigest.ts` | The 00:00 IST IPO digest (alert `ipo_digest`), in short blocks by stage: TODAY, OPEN NOW, OPENING SOON, LISTING SOON. Each IPO: GMP and its move in 24 h, profit per lot, retail odds, Mini and BHNI rates heard in the last 2 days, then one line naming the WhatsApp group and time of each figure. One emoji per section, no more. Per person's IPO segment (`all`/`mainboard`/`sme`); Kalvion `GET /api/ipo/digest?at=` |
@@ -86,7 +86,7 @@ Yash's WhatsApp ──► Meta WhatsApp Cloud API ──► Tailscale Funnel htt
 | `WHATSAPP_TOKEN` | yes | Permanent System User token (Meta Business Settings → System Users) |
 | `WHATSAPP_PHONE_NUMBER_ID` | yes | ID of Meenace's registered number (find it with `whatsapp_biz_phone_numbers`) |
 | `WHATSAPP_VERIFY_TOKEN` | yes | Secret phrase Meta echoes when verifying the webhook. Must match the app's webhook config |
-| `WHATSAPP_APP_SECRET` | no | Enables `X-Hub-Signature-256` checks. **A wrong value silently drops every inbound message** |
+| `WHATSAPP_APP_SECRET` | yes | Checks Meta's signature (`X-Hub-Signature-256`) on every message. **Missing or wrong, every inbound message is refused** (`ALLOW_UNSIGNED_WEBHOOK=true` skips the check on a private machine, never in production) |
 | `SIMULATION_MODE` | no | `true` = log outbound messages instead of sending. Live is `false` |
 | `ADMIN_TOKEN` | no | Bearer for `/api/*`. Unset = admin API disabled |
 | `KALVION_URL` | for Kalvion | Kalvion's base URL. On the Oracle server it is set by the compose file to `http://127.0.0.1:8001` |
