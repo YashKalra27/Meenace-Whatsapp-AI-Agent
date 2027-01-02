@@ -38,8 +38,10 @@ export function parseIst(when: string): number | null {
   const m = String(when).trim().match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})/);
   if (!m) return null;
   const [, y, mo, d, h, mi] = m.map(Number);
-  const ms = Date.UTC(y, mo - 1, d, h, mi) - IST_OFFSET;
-  return isFinite(ms) ? ms : null;
+  const at = new Date(Date.UTC(y, mo - 1, d, h, mi));
+  // 31 February or 24:30 would roll over to another day: not a time
+  if (at.getUTCMonth() !== mo - 1 || at.getUTCDate() !== d || at.getUTCHours() !== h || at.getUTCMinutes() !== mi) return null;
+  return at.getTime() - IST_OFFSET;
 }
 
 export function formatIst(ms: number): string {

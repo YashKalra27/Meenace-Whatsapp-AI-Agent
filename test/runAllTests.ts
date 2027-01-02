@@ -865,6 +865,41 @@ console.log('\n📋 Suite 31: Links Cannot Reach This Server or Carry Anything O
 }
 
 // -------------------------------------------------------------------------
+console.log('\n📋 Suite 32: A Confirmed Action Runs Once, and Reminders Fall on Real Days');
+{
+  const { cancelPending, pendingFor } = await import('../src/actions/pending.js');
+  cancelPending(OWNER);
+  let runs = 0;
+  const slow = preparePending(OWNER, 'Buy 10 TESTCO', async () => { runs++; await new Promise(r => setTimeout(r, 20)); return 'placed'; });
+  const both = await Promise.all([confirmPending(OWNER, slow.code), confirmPending(OWNER, slow.code)]);
+  assert(runs === 1 && both.filter(r => r === 'placed').length === 1, 'CONFIRM sent twice at once places one order', JSON.stringify(both));
+
+  runs = 0;
+  const failing = preparePending(OWNER, 'Buy 10 TESTCO', async () => { runs++; throw new Error('Insufficient funds'); });
+  assert(/Failed: Insufficient funds/.test(await confirmPending(OWNER, failing.code)), 'A failed order says why');
+  assert(/nothing waiting/i.test(await confirmPending(OWNER, failing.code)) && runs === 1, 'and the same code cannot send it again');
+
+  const mine = preparePending(OWNER, 'Buy 10 TESTCO', async () => { runs++; return 'placed'; });
+  const wrong = mine.code === '1234' ? '4321' : '1234';
+  assert(/doesn't match/.test(await confirmPending(OWNER, wrong)) && pendingFor(OWNER).length === 1, 'A wrong code does nothing and the right one still waits');
+  assert(cancelPending(OWNER) && /nothing waiting/i.test(await confirmPending(OWNER, mine.code)) && runs === 1, 'After CANCEL the code is dead');
+  const edge = preparePending(OWNER, 'x', async () => 'ran', 1000);
+  assert(await confirmPending(OWNER, edge.code, edge.expires) === 'ran', 'A code works up to its last moment');
+
+  assert(new Date(parseIst('2027-01-04 09:15')!).toISOString() === '2027-01-04T03:45:00.000Z', 'A time is read as India time');
+  assert(new Date(parseIst('2028-02-29 00:00')!).toISOString() === '2028-02-28T18:30:00.000Z', 'A leap day is a real day');
+  for (const bad of ['2027-02-29 10:00', '2026-02-31 10:00', '2026-13-01 10:00', '2026-12-01 24:30', '2026-12-01 10:75', 'tomorrow', '']) {
+    assert(parseIst(bad) === null, `"${bad}" is not a time, so no reminder is set for another day`, String(parseIst(bad)));
+  }
+  const day = 24 * 3600 * 1000, due = Date.now() - 3 * day - 1000;
+  reminderStore.add(OWNER, 'Missed for days', due, 'daily');
+  const fired = reminderStore.takeDue().filter(r => r.text === 'Missed for days');
+  const next = reminderStore.list(OWNER).find(r => r.text === 'Missed for days')!.due;
+  assert(fired.length === 1 && next > Date.now() && (next - due) % day === 0, 'After days offline a daily reminder comes once, then at its usual time');
+  assert(!reminderStore.takeDue().some(r => r.text === 'Missed for days'), 'and not again in the next minute');
+}
+
+// -------------------------------------------------------------------------
 console.log('\n======================================================');
 console.log(`🏁 TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
 console.log('======================================================\n');
