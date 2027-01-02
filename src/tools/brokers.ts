@@ -1,6 +1,7 @@
 import { AgentTool } from './types.js';
 import { kalvionRequest } from './kalvion.js';
 import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
+import { inr } from '../format.js';
 
 // Stock orders on the family's linked broker accounts (NSE cash: delivery or intraday), through Kalvion.
 // Upstox and Groww accounts only. Nothing is sent until the person replies "CONFIRM <code>".
@@ -29,8 +30,6 @@ export function pickAccount(query: string, accounts: any[], speaker?: string): {
   }
   return { candidates: (scored.length ? scored.map(x => x.a) : accounts).map(a => `${a.label}${a.can_order ? '' : ' (no orders yet)'}`) };
 }
-
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
 export const brokerTools: AgentTool[] = [
   {

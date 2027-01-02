@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir.js';
 
 // Meta's pricing (developers.facebook.com/docs/whatsapp/pricing, effective 1 Oct 2026): every business phone number gets
 // 1,000 free delivered service (free-form) messages a month; from the 1,001st Meta charges, or stops delivering when no
@@ -10,7 +11,6 @@ import path from 'path';
 // and it stops everything for the rest of the month if Meta ever reports a message as billable.
 // The month is counted in IST; HARD_CAP leaves room for a different account timezone at the month boundary.
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const FILE = path.join(DATA_DIR, 'usage.json');
 
 export const FREE_TIER = 1000;

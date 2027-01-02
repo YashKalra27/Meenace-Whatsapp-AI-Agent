@@ -5,6 +5,7 @@ import { memoryStore } from './memory/store.js';
 import { windowManager } from './whatsapp/windowManager.js';
 import { whatsappClient } from './whatsapp/client.js';
 import { WhatsAppInboundMessage } from './types/index.js';
+import { DATA_DIR } from './dataDir.js';
 
 // WhatsApp's 24-hour rule, for free: Meenace may message someone only within 24 h of their last message, and reaching
 // them after that needs a paid template. So before the window closes Meenace sends one message with a "Keep updates on"
@@ -17,7 +18,6 @@ import { WhatsAppInboundMessage } from './types/index.js';
 export const KEEPALIVE_ID = 'keepalive';
 const KEEP_WORDS = /^\s*(keep|keep on|keep updates on)\s*[.!]?\s*$/i;
 const HOUR = 3600 * 1000;
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const FILE = path.join(DATA_DIR, 'keepalive.json');
 
 const istHour = (t: number) => new Date(t + 5.5 * HOUR).getUTCHours();

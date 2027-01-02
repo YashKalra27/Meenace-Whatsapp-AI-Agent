@@ -4,6 +4,7 @@ import { memoryStore } from './memory/store.js';
 import { whatsappClient } from './whatsapp/client.js';
 import { windowManager } from './whatsapp/windowManager.js';
 import { Priority, QuotaError } from './whatsapp/usage.js';
+import { DATA_DIR } from './dataDir.js';
 
 // WhatsApp allows free-form messages only within 24 h of the person's last message (templates would be charged: never used).
 //   window open   → send (the client retries temporary failures for ~15 s). Still failing → the outbox below retries
@@ -16,7 +17,6 @@ import { Priority, QuotaError } from './whatsapp/usage.js';
 export type DeliverResult = 'sent' | 'queued' | 'held' | 'dropped';
 type Opts = { holdIfClosed?: boolean; key?: string; priority?: Priority };
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const OUTBOX_FILE = path.join(DATA_DIR, 'outbox.json');
 const OUTBOX_MAX_AGE_MS = { routine: 20 * 60 * 1000, important: 6 * 60 * 60 * 1000 };
 const OUTBOX_MAX = 50;

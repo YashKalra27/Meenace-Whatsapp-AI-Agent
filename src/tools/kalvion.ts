@@ -76,7 +76,11 @@ export async function kalvionRequest(
   }
 }
 
-const noParams = { type: 'object', properties: {} };
+/** What a tool returns when Kalvion said no. */
+export const fail = (r: { ok: false; error: string; detail?: string }) => ({ error: r.error, detail: r.detail });
+
+/** The parameters of a tool that takes none. */
+export const noParams = { type: 'object', properties: {} };
 
 // Read-only by design. Anything that changes state (bots, orders, config) needs an
 // explicit confirmation flow first; see MEENACE.md before adding one.

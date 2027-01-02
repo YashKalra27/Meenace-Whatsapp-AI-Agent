@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { digits } from '../users/registry.js';
 
 // Actions that commit money or grant access (IPO bids, stock orders, adding a member) never run from the model.
 // A tool prepares one here; it runs only when the same person replies "CONFIRM <code>" within the time limit,
@@ -17,7 +18,6 @@ export interface PendingAction {
 
 const pending = new Map<string, PendingAction[]>();
 const executed: Array<{ at: number; phone: string; code: string; summary: string; result: string }> = [];
-const digits = (s: string) => String(s || '').replace(/[^0-9]/g, '');
 
 export function preparePending(phone: string, summary: string, execute: () => Promise<string>, now = Date.now(), slot = ''): PendingAction {
   // One action waits per slot, so an older version of the same thing can't be confirmed by mistake. Bids in different

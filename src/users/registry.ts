@@ -1,10 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import { DATA_DIR } from '../dataDir.js';
 
 // Who may talk to Meenace. The owner comes from OWNER_PHONE; members are added by the owner (with CONFIRM) and
 // kept in users.json. Members get the same Kalvion access as the owner, but their own memory, reminders,
 // conversation and settings. Only the owner can relay messages and add or remove members.
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const FILE = path.join(DATA_DIR, 'users.json');
 
 export type Role = 'owner' | 'member';

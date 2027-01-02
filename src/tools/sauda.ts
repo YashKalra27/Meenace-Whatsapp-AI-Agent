@@ -1,5 +1,5 @@
 import { AgentTool } from './types.js';
-import { kalvionRequest } from './kalvion.js';
+import { fail, kalvionRequest } from './kalvion.js';
 import { findIpo } from './desk.js';
 
 // The Sauda ledger (Kalvion › IPOs › Sauda ledger): the owner's own grey-market deals. On 14 Dec 2026 "4300 shares sold
@@ -32,7 +32,6 @@ export const view = (d: any) => {
 };
 const brokerView = (b: any) => ({ broker: b.broker, open_deals: b.open, to_settle_now: direction(b.to_settle, b.broker),
   estimate_for_deals_still_waiting: b.waiting ? `${direction(b.estimate, b.broker)} at today's GMP (${b.waiting} waiting${b.unpriced ? `, ${b.unpriced} of them not in this figure: no allotment or GMP yet` : ''})` : undefined });
-const fail = (r: { ok: false; error: string; detail?: string }) => ({ error: r.error, detail: r.detail });
 
 export const saudaTools: AgentTool[] = [
   {

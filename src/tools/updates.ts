@@ -4,7 +4,7 @@ import { memoryStore } from '../memory/store.js';
 import { windowManager } from '../whatsapp/windowManager.js';
 import { usage } from '../whatsapp/usage.js';
 import { outboxFor } from '../delivery.js';
-import { istWhen } from '../conversation/context.js';
+import { istWhen } from '../format.js';
 import { WebhookLog } from '../types/index.js';
 
 // "Where are my updates?" (asked 9, 10 and 16 Dec 2026, and never answered properly: there was nothing to look it up in).

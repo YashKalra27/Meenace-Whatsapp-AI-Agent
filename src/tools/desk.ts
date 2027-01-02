@@ -1,16 +1,16 @@
 import { AgentTool } from './types.js';
-import { kalvionRequest } from './kalvion.js';
+import { fail, kalvionRequest, noParams } from './kalvion.js';
 import { preparePending, CONFIRM_TTL_MS } from '../actions/pending.js';
 import { fetchDigest, formatDigest } from '../ipoDigest.js';
 import { memoryStore } from '../memory/store.js';
 import { conversationStore } from '../conversation/store.js';
 import { deliver } from '../delivery.js';
+import { inr, istWhen } from '../format.js';
 
 // Kalvion's IPO desk, portfolio, strategies, banks and health, summarised for WhatsApp (Kalvion's raw replies
 // are tens of kilobytes). Every IPO answer carries how fresh the data is, because it only moves while the
 // signed-in IPO Premium browser is feeding Kalvion.
 
-const IST = 'Asia/Kolkata';
 // One plain sentence per strategy, so no model has to work out from the raw cycles when the next entry is (a
 // waiting cycle carries only its entry day; its time is the strategy's usual one, which the following cycle shows).
 const DAY = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
@@ -28,9 +28,7 @@ export function nextStep(s: any): string {
 
 export function istStamp(epochSeconds: number | null | undefined): string | null {
   if (!epochSeconds) return null;
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: IST, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).format(new Date(epochSeconds * 1000)) + ' IST';
+  return `${istWhen(epochSeconds * 1000)} IST`;
 }
 const minutesAgo = (epochSeconds: number | null | undefined, now = Date.now()) =>
   epochSeconds ? Math.max(0, Math.round((now / 1000 - epochSeconds) / 60)) : null;
@@ -61,8 +59,6 @@ export function financerView(d: any) {
     next_session: n ? { day: n.day, entering: n.bots, margin_then: n.margin, cover_then: n.cover, add_before_then: n.add, if_these_trade_too: n.may?.bots?.length ? { bots: n.may.bots, cash_if_result_hunter_buys_a_stock: n.may.buys || undefined, margin: n.may.margin, cover: n.may.cover, add_to_be_safe: n.may.add } : undefined } : undefined
   };
 }
-
-const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
 /** Beastorm (Index and Equity), Gamma, Chase-X and Result-Hunter: bots that keep a trade book. Their trades in words, and for a quiet day the reasons. */
 export function tradeBot(b: any) {
@@ -218,8 +214,6 @@ async function ipoListAndStatus() {
   return { rows: list.data.ipos as any[], status: status.ok ? status.data : null };
 }
 
-const fail = (r: { ok: false; error: string; detail?: string }) => ({ error: r.error, detail: r.detail });
-const noParams = { type: 'object', properties: {} };
 const ipoParam = { ipo: { type: 'string', description: 'IPO name (or part of it) or its Kalvion id.' } };
 
 export const deskTools: AgentTool[] = [

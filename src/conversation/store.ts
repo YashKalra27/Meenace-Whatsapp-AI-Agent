@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { ConversationMessage } from '../types/index.js';
+import { DATA_DIR } from '../dataDir.js';
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const CONVERSATIONS_FILE = path.join(DATA_DIR, 'conversations.json');
 const MAX_MESSAGES_PER_PHONE = 50;
 

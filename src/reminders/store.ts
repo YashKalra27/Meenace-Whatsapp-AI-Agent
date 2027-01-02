@@ -1,11 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { DATA_DIR } from '../dataDir.js';
+import { istWhen } from '../format.js';
+import { digits } from '../users/registry.js';
 
 // Reminders each person asks for ("remind me at 3 pm to…"). Times are epoch milliseconds; people speak IST.
 // Repeating reminders move to their next time once sent. The last sends are kept, so Meenace can say exactly
 // what happened to a reminder instead of guessing.
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const FILE = path.join(DATA_DIR, 'reminders.json');
 const MAX_SENT = 40;
 
@@ -29,7 +31,6 @@ export interface SentReminder {
   result: 'sent' | 'held';
 }
 
-const digits = (s: string) => String(s || '').replace(/[^0-9]/g, '');
 const IST_OFFSET = 330 * 60 * 1000;
 
 // "2026-11-30 15:00" or "2026-11-30T15:00" in IST → epoch ms
@@ -42,9 +43,7 @@ export function parseIst(when: string): number | null {
 }
 
 export function formatIst(ms: number): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-  }).format(new Date(ms)) + ' IST';
+  return `${istWhen(ms)} IST`;
 }
 
 // "today 01:25", "tomorrow 09:10" or the date: said back to the person so a wrong day is caught at once

@@ -1,5 +1,5 @@
 import { AgentTool } from './types.js';
-import { kalvionRequest } from './kalvion.js';
+import { fail, kalvionRequest } from './kalvion.js';
 import { deliver } from '../delivery.js';
 import { splitForWhatsApp } from '../whatsapp/client.js';
 
@@ -7,7 +7,6 @@ import { splitForWhatsApp } from '../whatsapp/client.js';
 // the Balance Check and the PAN Directory. Owner only: full read and edit access, every edit saved as a new revision
 // with the one before it kept, so `ledger_undo` can put it back.
 
-const fail = (r: { ok: false; error: string; detail?: string }) => ({ error: r.error, detail: r.detail });
 const sheetParam = { type: 'string', description: 'Sheet name as listed by ledger_sheets, e.g. "PAN Directory", "Expenses".' };
 
 // One cell as a person reads it: Indian digit grouping, at most 2 decimals.

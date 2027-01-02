@@ -1,11 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { DATA_DIR } from '../dataDir.js';
 
 // Meenace's long-term memory of each person it talks to (preferences, likes, dislikes, facts, goals), their alert
 // settings and the messages it couldn't deliver. Kept per phone number, so nobody's memory leaks into
 // another's. Survives restarts and /new.
-const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 const MEMORY_FILE = path.join(DATA_DIR, 'memory.json');
 const MAX_MEMORIES = 200;
 const MAX_MISSED = 15;

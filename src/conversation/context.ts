@@ -1,4 +1,5 @@
 import { ConversationMessage, WebhookLog } from '../types/index.js';
+import { istWhen } from '../format.js';
 
 // What the model sees of the past. Raw history went wrong on 16 Dec 2026: "Where are my updates?" was answered with a
 // two-day-old Alpha P&L and an IPO that had closed the day before, both copied from old replies, and with a question
@@ -9,10 +10,6 @@ const HOUR = 3600 * 1000;
 export const LIVE_CHAT_MS = 3 * HOUR;
 const PUSHES_MS = 12 * HOUR;
 const MAX_LIVE = 20, MAX_OLDER = 12, MAX_PUSHES = 6;
-
-export const istWhen = (t: number) => new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-}).format(new Date(t));
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
 
